@@ -107,11 +107,11 @@ const DEFAULT_STATE: BackendState = {
   logs: [],
 }
 
-const COLS = 13
-const ROWS = 7
+const COLS = 19
+const ROWS = 11
 const fade = (col: number, row: number) => {
   const d = Math.hypot((col - (COLS - 1) / 2) / (COLS / 2), (row - (ROWS - 1) / 2) / (ROWS / 2))
-  return Math.min(1, Math.max(0, (1 - d) / 0.5))
+  return Math.min(1, Math.max(0, (1 - d) / 0.55))
 }
 
 function applyDomTheme(mode: ThemeMode) {
@@ -226,7 +226,7 @@ export default function App() {
       cancelAnimationFrame(raf1)
       cancelAnimationFrame(raf2)
     }
-  }, [view, state.last_error, state.running])
+  }, [view, state.last_error, state.running, collapsedGroups])
 
   const selected =
     state.config.selected_index !== null
@@ -529,60 +529,54 @@ export default function App() {
 
   const headerBg =
     theme === 'PitchBlack'
-      ? 'bg-[#0c0c10]'
+      ? 'bg-[#0c0c10]/85 backdrop-blur-xl'
       : theme === 'Dark'
-        ? 'bg-[#1b1d23]'
-        : 'bg-[#ffffff]'
+        ? 'bg-[#1b1d23]/85 backdrop-blur-xl'
+        : 'bg-white/85 backdrop-blur-xl'
 
   const panelCls =
     theme === 'PitchBlack'
-      ? 'bg-[#111115] border-white/[0.08]'
+      ? 'bg-[#111116]/75 border-white/[0.09] backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
       : theme === 'Dark'
-        ? 'bg-[#1e2027] border-white/[0.09]'
-        : 'bg-white border-black/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.03)]'
+        ? 'bg-[#1e2028]/75 border-white/[0.1] backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]'
+        : 'bg-white/75 border-black/[0.08] backdrop-blur-2xl backdrop-saturate-150 shadow-[0_2px_12px_rgba(0,0,0,0.04),inset_0_1px_0_rgba(255,255,255,0.9)]'
 
-  const groupCardCls =
+  const glassSummaryCardCls =
     theme === 'PitchBlack'
-      ? 'bg-white/[0.025] border-white/[0.07]'
+      ? 'bg-gradient-to-b from-white/[0.06] to-white/[0.02] border-white/[0.11] backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_4px_16px_rgba(0,0,0,0.35)]'
       : theme === 'Dark'
-        ? 'bg-white/[0.03] border-white/[0.08]'
-        : 'bg-black/[0.02] border-black/[0.07]'
+        ? 'bg-gradient-to-b from-white/[0.08] to-white/[0.025] border-white/[0.12] backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_4px_16px_rgba(0,0,0,0.22)]'
+        : 'bg-gradient-to-b from-white/90 to-white/55 border-black/[0.09] backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_4px_14px_rgba(0,0,0,0.05)]'
 
   const subtleBorder = isDark ? 'border-white/[0.08]' : 'border-black/[0.08]'
   const mutedText = isDark ? 'text-neutral-400' : 'text-neutral-500'
 
-  const orbRingCls = connecting
-    ? 'ring-amber-400/45 shadow-[0_0_32px_rgba(245,158,11,0.32)]'
+  const orbMaterial = connecting || state.running ? 'tinted' : 'clear'
+  const orbCls = connecting
+    ? 'bg-amber-500 text-neutral-950 shadow-[0_0_32px_rgba(245,158,11,0.35)]'
     : state.running
-      ? 'ring-emerald-400/50 shadow-[0_0_36px_rgba(16,185,129,0.38)]'
+      ? 'bg-emerald-500 text-white shadow-[0_0_36px_rgba(16,185,129,0.4)]'
       : state.last_error
-        ? 'ring-rose-500/40 shadow-[0_0_24px_rgba(244,63,94,0.22)]'
+        ? 'text-rose-500 shadow-[0_0_24px_rgba(244,63,94,0.22)]'
         : isDark
-          ? 'ring-white/[0.12] hover:ring-emerald-400/40 shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
-          : 'ring-black/[0.1] hover:ring-emerald-500/40 shadow-[0_8px_24px_rgba(0,0,0,0.08)]'
-
-  const orbFillCls = connecting
-    ? 'bg-gradient-to-b from-amber-400 to-amber-600 text-neutral-950'
-    : state.running
-      ? 'bg-gradient-to-b from-emerald-400 to-emerald-600 text-white'
-      : isDark
-        ? 'bg-gradient-to-b from-white/[0.12] to-white/[0.04] text-neutral-100 hover:from-emerald-500/85 hover:to-emerald-600/90 hover:text-white'
-        : 'bg-gradient-to-b from-white to-neutral-100 text-neutral-800 hover:from-emerald-500 hover:to-emerald-600 hover:text-white'
+          ? 'text-neutral-100'
+          : 'text-neutral-800'
 
   return (
     <GlassSurfaceProvider surface="hybrid">
       <div
         className={`relative isolate grid h-dvh grid-rows-[auto_minmax(0,1fr)] overflow-hidden ${bgPage}`}
       >
+        {/* Subtle refraction backdrop across workspace so Liquid Glass lenses & summary cards have depth */}
         <div
           aria-hidden
-          className="pointer-events-none absolute top-24 left-1/2 -z-10 grid -translate-x-1/2 -translate-y-1/2 grid-cols-[repeat(13,44px)]"
+          className="pointer-events-none absolute top-1/2 left-1/2 -z-10 grid -translate-x-1/2 -translate-y-1/2 grid-cols-[repeat(19,48px)]"
         >
           {Array.from({ length: COLS * ROWS }, (_, i) => (
             <span
               key={i}
-              className="relative size-11"
-              style={{ opacity: fade(i % COLS, Math.floor(i / COLS)) * 0.5 }}
+              className="relative size-12"
+              style={{ opacity: fade(i % COLS, Math.floor(i / COLS)) * 0.45 }}
             >
               <span className="absolute inset-x-0 top-0 h-px bg-black/[0.07] dark:bg-white/[0.07]" />
               <span className="absolute inset-y-0 left-0 w-px bg-black/[0.07] dark:bg-white/[0.07]" />
@@ -606,7 +600,7 @@ export default function App() {
               }`}
             />
             <span className="truncate text-sm font-semibold tracking-tight">RustProxy</span>
-            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.10</span>
+            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.11</span>
           </div>
 
           <div className="shrink-0">
@@ -628,41 +622,54 @@ export default function App() {
           {view === 'home' ? (
             <div className="mx-auto grid h-full w-full max-w-[580px] min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-3 md:max-w-[1040px] md:grid-cols-[330px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:gap-4 lg:grid-cols-[360px_minmax(0,1fr)]">
               <div className="flex min-h-0 flex-col gap-3 md:overflow-y-auto md:pr-0.5">
-                {/* Circular Connect Orb Card */}
+                {/* Circular Liquid Glass Connect Orb Card */}
                 <section
-                  className={`flex flex-col items-center gap-3.5 rounded-2xl border px-4 py-5 ${panelCls}`}
+                  className={`relative flex flex-col items-center gap-3.5 overflow-hidden rounded-2xl border px-4 py-5 ${panelCls}`}
                 >
-                  <div className="relative flex items-center justify-center">
+                  {/* Soft ambient glow behind the glass orb */}
+                  <div
+                    aria-hidden
+                    className={`pointer-events-none absolute top-12 size-28 rounded-full blur-2xl transition-colors duration-300 ${
+                      connecting
+                        ? 'bg-amber-500/25'
+                        : state.running
+                          ? 'bg-emerald-500/30'
+                          : state.last_error
+                            ? 'bg-rose-500/20'
+                            : isDark
+                              ? 'bg-white/[0.06]'
+                              : 'bg-black/[0.05]'
+                    }`}
+                  />
+
+                  <div className="relative flex items-center justify-center p-1">
                     {(connecting || state.running) && (
                       <span
                         aria-hidden
-                        className={`pointer-events-none absolute -inset-2 rounded-full border ${
+                        className={`pointer-events-none absolute inset-0 rounded-full border ${
                           connecting
-                            ? 'animate-ping border-amber-400/40'
-                            : 'border-emerald-400/30'
+                            ? 'animate-ping border-amber-400/45'
+                            : 'border-emerald-400/35'
                         }`}
                       />
                     )}
-                    <button
-                      type="button"
+
+                    <GlassButton
+                      key={`orb-${theme}-${state.running}-${connecting}`}
+                      size="lg"
+                      material={orbMaterial}
+                      pull={false}
                       aria-label={state.running ? 'Disconnect' : 'Connect'}
                       disabled={connecting || (!state.running && !selected)}
-                      onClick={() => void handleConnectToggle()}
-                      className={`group relative flex size-24 cursor-pointer items-center justify-center rounded-full ring-2 transition-all duration-200 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45 ${orbRingCls} ${orbFillCls}`}
+                      onClick={handleConnectToggle}
+                      style={{ width: 96, height: 96, borderRadius: 9999, padding: 0 }}
+                      className={`flex items-center justify-center ${orbCls}`}
                     >
-                      <span
-                        aria-hidden
-                        className="pointer-events-none absolute inset-x-3 top-1.5 h-7 rounded-full bg-gradient-to-b from-white/35 to-transparent"
-                      />
-                      <PowerIcon
-                        className={`size-9 transition-transform duration-200 group-hover:scale-105 ${
-                          connecting ? 'animate-pulse' : ''
-                        }`}
-                      />
-                    </button>
+                      <PowerIcon className={`size-9 ${connecting ? 'animate-pulse' : ''}`} />
+                    </GlassButton>
                   </div>
 
-                  <div className="flex flex-col items-center gap-0.5 text-center">
+                  <div className="relative flex flex-col items-center gap-0.5 text-center">
                     <p
                       className={`text-sm font-semibold ${
                         connecting
@@ -685,15 +692,14 @@ export default function App() {
                       </p>
                     ) : (
                       <p className={`text-xs ${mutedText}`}>
-                        {selected ? 'Tap circle to connect' : 'Import or select a server'}
+                        {selected ? 'Tap orb to connect' : 'Import or select a server'}
                       </p>
                     )}
                   </div>
 
+                  {/* Frosted Glass Selected Server Pill */}
                   <div
-                    className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 ${subtleBorder} ${
-                      isDark ? 'bg-white/[0.03]' : 'bg-black/[0.025]'
-                    }`}
+                    className={`relative flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 ${glassSummaryCardCls}`}
                   >
                     {selected ? (
                       <>
@@ -722,8 +728,8 @@ export default function App() {
                 {state.last_error && (
                   <section
                     role="alert"
-                    className={`flex flex-col gap-2 rounded-2xl border border-rose-500/35 p-3.5 ${
-                      isDark ? 'bg-rose-950/30' : 'bg-rose-50'
+                    className={`flex flex-col gap-2 rounded-2xl border border-rose-500/35 p-3.5 backdrop-blur-xl ${
+                      isDark ? 'bg-rose-950/35' : 'bg-rose-50/90'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -815,27 +821,26 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Right Column: Collapsible Subscription Summary Groups */}
+              {/* Right Column: Liquid Glass Subscription Summary Groups */}
               <div className="flex min-h-0 flex-col gap-2.5">
                 <div className="flex shrink-0 items-center justify-between gap-2 px-0.5 py-0.5">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className={`truncate text-xs font-medium ${mutedText}`}>
                       {serverGroups.length > 1
-                        ? `${serverGroups.length} Groups · ${state.config.profiles.length} Servers`
+                        ? `${serverGroups.length} Subs · ${state.config.profiles.length} Servers`
                         : `Servers (${state.config.profiles.length})`}
                     </span>
                     {serverGroups.length > 1 && (
-                      <button
-                        type="button"
+                      <GlassButton
+                        key={`expand-all-${theme}`}
+                        size="sm"
+                        material="clear"
+                        pull={false}
                         onClick={toggleAllGroups}
-                        className={`shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
-                          isDark
-                            ? 'bg-white/[0.06] text-neutral-300 hover:bg-white/[0.11]'
-                            : 'bg-black/[0.05] text-neutral-600 hover:bg-black/[0.09]'
-                        }`}
+                        className="shrink-0 text-[11px]"
                       >
                         {allGroupsOpen ? 'Collapse' : 'Expand'}
-                      </button>
+                      </GlassButton>
                     )}
                   </div>
 
@@ -870,7 +875,7 @@ export default function App() {
                 <section
                   className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border ${panelCls}`}
                 >
-                  <div className="min-h-0 flex-1 overflow-y-auto p-2">
+                  <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
                     {serverGroups.length === 0 ? (
                       <div
                         className={`flex h-full min-h-28 items-center justify-center px-4 text-center text-xs ${mutedText}`}
@@ -878,7 +883,7 @@ export default function App() {
                         No servers yet. Paste a config or subscription link and press Import.
                       </div>
                     ) : (
-                      <div className="flex flex-col gap-2">
+                      <div className="flex flex-col gap-2.5">
                         {serverGroups.map((group) => {
                           const open = isGroupOpen(group.key)
                           const hasSelected = group.items.some(
@@ -893,32 +898,61 @@ export default function App() {
                           return (
                             <div
                               key={group.key}
-                              className={`overflow-hidden rounded-xl border transition-colors ${groupCardCls}`}
+                              className={`relative overflow-hidden rounded-2xl border transition-all ${glassSummaryCardCls}`}
                             >
-                              {/* Collapsible Subscription Summary Header */}
-                              <button
-                                type="button"
+                              {/* Specular top glass highlight */}
+                              <span
+                                aria-hidden
+                                className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent"
+                              />
+
+                              {/* Liquid Glass Summary Header */}
+                              <div
+                                role="button"
+                                tabIndex={0}
                                 aria-expanded={open}
                                 onClick={() => toggleGroup(group.key)}
-                                className={`flex w-full cursor-pointer flex-col gap-1.5 px-3 py-2.5 text-left transition-colors ${
-                                  isDark ? 'hover:bg-white/[0.04]' : 'hover:bg-black/[0.03]'
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault()
+                                    toggleGroup(group.key)
+                                  }
+                                }}
+                                className={`flex w-full cursor-pointer flex-col gap-2 px-3 py-2.5 text-left transition-colors ${
+                                  isDark ? 'hover:bg-white/[0.04]' : 'hover:bg-white/60'
                                 }`}
                               >
                                 <div className="flex w-full items-center justify-between gap-2">
-                                  <div className="flex min-w-0 flex-1 items-center gap-2">
-                                    <ChevronDownIcon
-                                      className={`size-4 shrink-0 transition-transform duration-200 ${mutedText} ${
-                                        open ? 'rotate-0' : '-rotate-90'
-                                      }`}
-                                    />
+                                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                    <GlassButton
+                                      key={`grp-btn-${group.key}-${theme}`}
+                                      size="sm"
+                                      material="clear"
+                                      pull={false}
+                                      aria-label={open ? 'Collapse group' : 'Expand group'}
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        toggleGroup(group.key)
+                                      }}
+                                      style={{ width: 26, height: 26, borderRadius: 9999, padding: 0 }}
+                                      className="flex shrink-0 items-center justify-center"
+                                    >
+                                      <ChevronDownIcon
+                                        className={`size-3.5 transition-transform duration-200 ${
+                                          open ? 'rotate-0' : '-rotate-90'
+                                        }`}
+                                      />
+                                    </GlassButton>
+
                                     <span className="truncate text-xs font-semibold">
                                       {group.title}
                                     </span>
+
                                     {hasSelected && (
                                       <span
                                         className={`size-1.5 shrink-0 rounded-full ${
                                           state.running
-                                            ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.8)]'
+                                            ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.85)]'
                                             : 'bg-neutral-400'
                                         }`}
                                       />
@@ -934,15 +968,15 @@ export default function App() {
                                       </span>
                                     )}
                                     {exp && (
-                                      <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-500">
+                                      <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-500">
                                         {exp}
                                       </span>
                                     )}
                                     <span
-                                      className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
+                                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
                                         isDark
-                                          ? 'bg-white/[0.08] text-neutral-300'
-                                          : 'bg-black/[0.06] text-neutral-600'
+                                          ? 'bg-white/[0.09] text-neutral-200'
+                                          : 'bg-black/[0.06] text-neutral-700'
                                       }`}
                                     >
                                       {group.items.length}
@@ -951,7 +985,7 @@ export default function App() {
                                 </div>
 
                                 {hasQuota && info && (
-                                  <div className="flex w-full items-center gap-2 pl-6">
+                                  <div className="flex w-full items-center gap-2 pl-9">
                                     <div className="h-1 flex-1 overflow-hidden rounded-full bg-neutral-500/20">
                                       <div
                                         className={`h-full rounded-full ${
@@ -971,7 +1005,7 @@ export default function App() {
                                     </span>
                                   </div>
                                 )}
-                              </button>
+                              </div>
 
                               {/* Expanded Server Rows */}
                               {open && (
@@ -985,13 +1019,13 @@ export default function App() {
                                         key={`${p.uri}-${idx}`}
                                         onClick={() => void handleSelectServer(idx)}
                                         onDoubleClick={() => void handleDoubleClickServer(idx)}
-                                        className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 ${
+                                        className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 transition-colors ${
                                           isSel
                                             ? isDark
-                                              ? 'bg-white/[0.09] ring-1 ring-white/[0.14]'
+                                              ? 'bg-white/[0.11] ring-1 ring-white/[0.16]'
                                               : 'bg-black/[0.06] ring-1 ring-black/[0.1]'
                                             : isDark
-                                              ? 'hover:bg-white/[0.04]'
+                                              ? 'hover:bg-white/[0.05]'
                                               : 'hover:bg-black/[0.03]'
                                         }`}
                                       >
@@ -1022,7 +1056,7 @@ export default function App() {
                                               e.stopPropagation()
                                               void handleDeleteServer(idx)
                                             }}
-                                            className={`cursor-pointer rounded p-0.5 opacity-45 group-hover:opacity-85 hover:!opacity-100 ${mutedText}`}
+                                            className={`cursor-pointer rounded p-0.5 opacity-45 group-hover:opacity-85 hover:opacity-100 ${mutedText}`}
                                           >
                                             <CancelIcon className="size-3.5" />
                                           </button>
@@ -1209,7 +1243,7 @@ export default function App() {
                           const count = state.config.profiles.filter((p) => p.sub_url === url).length
 
                           return (
-                            <div key={url} className={`rounded-xl border p-3 ${subtleBorder}`}>
+                            <div key={url} className={`rounded-xl border p-3 ${glassSummaryCardCls}`}>
                               <div className="flex items-center justify-between gap-2">
                                 <div className="min-w-0">
                                   <p className="truncate text-xs font-semibold">

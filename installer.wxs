@@ -1,7 +1,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="RustProxy"
            Manufacturer="Bemahyar"
-           Version="0.9.10"
+           Version="0.9.11"
            UpgradeCode="8A7F4C21-9B3E-4D12-A5E6-1F2B3C4D5E6F"
            Scope="perMachine">
 
