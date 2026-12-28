@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import {
   GlassButton,
@@ -16,17 +16,22 @@ import { FlagIcon } from '@/FlagIcon'
 import {
   AlertIcon,
   ArrowDownIcon,
+  ArrowUpIcon,
   CancelIcon,
   ChevronDownIcon,
+  ClipboardIcon,
   CopyIcon,
   DeleteIcon,
   HomeIcon,
   LinkIcon,
+  MoreVerticalIcon,
   PowerIcon,
+  QrCodeIcon,
   RefreshIcon,
   SlidersIcon,
   ZapIcon,
 } from '@/Icons'
+import { decodeQrFromBlob, QrScannerModal } from '@/QrScannerModal'
 
 type ProxyMode = 'SystemProxy' | 'Tun' | 'LocalOnly'
 type ThemeMode = 'PitchBlack' | 'Dark' | 'Light'
@@ -163,7 +168,11 @@ function subDisplayName(url: string, info?: SubInfo): string {
 
 function pingColorCls(ms: number | null): string {
   if (ms === null) return ''
-  return ms < 200 ? 'text-emerald-600 dark:text-emerald-400' : ms < 550 ? 'text-amber-500 dark:text-amber-400' : 'text-rose-500 dark:text-rose-400'
+  return ms < 200
+    ? 'text-emerald-600 dark:text-emerald-400'
+    : ms < 550
+      ? 'text-amber-500 dark:text-amber-400'
+      : 'text-rose-500 dark:text-rose-400'
 }
 
 export default function App() {
@@ -175,6 +184,12 @@ export default function App() {
   const [connecting, setConnecting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [pinging, setPinging] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [qrOpen, setQrOpen] = useState(false)
+  const [scrolledDown, setScrolledDown] = useState(false)
+
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const mainScrollRef = useRef<HTMLDivElement | null>(null)
 
   const syncState = useCallback(async () => {
     try {
@@ -226,7 +241,122 @@ export default function App() {
       cancelAnimationFrame(raf1)
       cancelAnimationFrame(raf2)
     }
-  }, [view, state.last_error, state.running, collapsedGroups])
+  }, [view, state.last_error, state.running, collapsedGroups, scrolledDown])
+
+  // بستن منوی سه‌نقطه با کلیک بیرون یا Escape
+  useEffect(() => {
+    if (!menuOpen) return
+    const handlePointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false)
+      }
+    }
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    window.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      window.removeEventListener('keydown', handleKey)
+    }
+  }, [menuOpen])
+
+  const importRawValue = useCallback(
+    async (raw: string, sourceLabel?: string) => {
+      const clean = raw.trim()
+      if (!clean || busy) return
+      setBusy(true)
+      try {
+        const res = await invoke<{ state: BackendState; count: number }>('import_link', {
+          input: clean,
+        })
+        setState(res.state)
+        setImportText('')
+        toast.success(
+          sourceLabel
+            ? `${sourceLabel}: imported ${res.count} server(s)`
+            : `Imported ${res.count} server(s)`,
+        )
+      } catch (err) {
+        toast.error('Import failed', { description: String(err) })
+      } finally {
+        setBusy(false)
+      }
+    },
+    [busy],
+  )
+
+  // پیست هوشمند سراسری (Ctrl+V در هر جای صفحه -> ایمپورت مستقیم لینک یا اسکرین‌شات QR)
+  useEffect(() => {
+    const onGlobalPaste = (e: ClipboardEvent) => {
+      if (qrOpen) return
+      const target = e.target as HTMLElement | null
+      const tag = target?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return
+
+      const items = e.clipboardData?.items
+      if (items) {
+        for (const item of Array.from(items)) {
+          if (item.type.startsWith('image/')) {
+            const blob = item.getAsFile()
+            if (blob) {
+              e.preventDefault()
+              void decodeQrFromBlob(blob).then((decoded) => {
+                if (decoded) {
+                  void importRawValue(decoded, 'QR Paste')
+                } else {
+                  toast.warning('No QR code found in pasted image')
+                }
+              })
+              return
+            }
+          }
+        }
+      }
+
+      const text = e.clipboardData?.getData('text')?.trim()
+      if (text) {
+        e.preventDefault()
+        void importRawValue(text, 'Pasted')
+      }
+    }
+
+    window.addEventListener('paste', onGlobalPaste)
+    return () => window.removeEventListener('paste', onGlobalPaste)
+  }, [qrOpen, importRawValue])
+
+  const handlePasteFromClipboard = async () => {
+    setMenuOpen(false)
+    try {
+      if (navigator.clipboard?.read) {
+        try {
+          const clipItems = await navigator.clipboard.read()
+          for (const ci of clipItems) {
+            const imgType = ci.types.find((t) => t.startsWith('image/'))
+            if (imgType) {
+              const blob = await ci.getType(imgType)
+              const decoded = await decodeQrFromBlob(blob)
+              if (decoded) {
+                await importRawValue(decoded, 'QR Paste')
+                return
+              }
+            }
+          }
+        } catch {
+          // fallback to readText
+        }
+      }
+      const text = (await navigator.clipboard.readText()).trim()
+      if (!text) {
+        toast.warning('Clipboard is empty')
+        return
+      }
+      await importRawValue(text, 'Pasted')
+    } catch {
+      toast.info('Press Ctrl+V anywhere to paste & import')
+    }
+  }
 
   const selected =
     state.config.selected_index !== null
@@ -351,24 +481,13 @@ export default function App() {
     }
   }
 
-  const handleImport = async (e?: React.FormEvent) => {
+  const handleImportSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault()
-    const raw = importText.trim()
-    if (!raw || busy) return
-    setBusy(true)
-    try {
-      const res = await invoke<{ state: BackendState; count: number }>('import_link', { input: raw })
-      setState(res.state)
-      setImportText('')
-      toast.success(`Imported ${res.count} server(s)`)
-    } catch (err) {
-      toast.error('Import failed', { description: String(err) })
-    } finally {
-      setBusy(false)
-    }
+    await importRawValue(importText)
   }
 
   const handleUpdateSubs = async () => {
+    setMenuOpen(false)
     if (busy || state.config.subscriptions.length === 0) return
     setBusy(true)
     try {
@@ -383,6 +502,7 @@ export default function App() {
   }
 
   const handlePingAll = async () => {
+    setMenuOpen(false)
     if (pinging || state.config.profiles.length === 0) return
     setPinging(true)
     try {
@@ -397,9 +517,20 @@ export default function App() {
   }
 
   const handleSortPing = async () => {
+    setMenuOpen(false)
     const next = await invoke<BackendState>('sort_by_ping')
     setState(next)
     toast('Sorted by lowest ping')
+  }
+
+  const handleCopySelectedUri = async () => {
+    setMenuOpen(false)
+    if (!selected) {
+      toast.warning('No server selected')
+      return
+    }
+    await navigator.clipboard.writeText(selected.uri)
+    toast.success('Config link copied')
   }
 
   const handleSelectServer = async (index: number) => {
@@ -432,6 +563,7 @@ export default function App() {
   }
 
   const handleClearServers = async () => {
+    setMenuOpen(false)
     const next = await invoke<BackendState>('clear_servers')
     setState(next)
     toast('Server list cleared')
@@ -520,6 +652,18 @@ export default function App() {
     setState(next)
   }
 
+  const handleMainScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const y = e.currentTarget.scrollTop
+    const next = y > 210
+    if (next !== scrolledDown) {
+      setScrolledDown(next)
+    }
+  }
+
+  const scrollToTop = () => {
+    mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
   const bgPage =
     theme === 'PitchBlack'
       ? 'bg-[#070709] text-neutral-100'
@@ -529,10 +673,10 @@ export default function App() {
 
   const headerBg =
     theme === 'PitchBlack'
-      ? 'bg-[#0c0c10]/85 backdrop-blur-xl'
+      ? 'bg-[#0c0c10]/80 backdrop-blur-2xl'
       : theme === 'Dark'
-        ? 'bg-[#1b1d23]/85 backdrop-blur-xl'
-        : 'bg-white/85 backdrop-blur-xl'
+        ? 'bg-[#1b1d23]/80 backdrop-blur-2xl'
+        : 'bg-white/80 backdrop-blur-2xl'
 
   const panelCls =
     theme === 'PitchBlack'
@@ -547,6 +691,17 @@ export default function App() {
       : theme === 'Dark'
         ? 'bg-gradient-to-b from-white/[0.08] to-white/[0.025] border-white/[0.12] backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_4px_16px_rgba(0,0,0,0.22)]'
         : 'bg-gradient-to-b from-white/90 to-white/55 border-black/[0.09] backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_4px_14px_rgba(0,0,0,0.05)]'
+
+  const popoverCls =
+    theme === 'PitchBlack'
+      ? 'bg-[#111217]/92 border-white/[0.13] text-neutral-100 shadow-[0_20px_50px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.15)]'
+      : theme === 'Dark'
+        ? 'bg-[#1d1f27]/92 border-white/[0.14] text-neutral-100 shadow-[0_20px_50px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.16)]'
+        : 'bg-white/92 border-black/[0.1] text-neutral-900 shadow-[0_18px_42px_rgba(0,0,0,0.14),inset_0_1px_0_rgba(255,255,255,0.95)]'
+
+  const menuItemCls = isDark
+    ? 'hover:bg-white/[0.08] text-neutral-100'
+    : 'hover:bg-black/[0.05] text-neutral-800'
 
   const subtleBorder = isDark ? 'border-white/[0.08]' : 'border-black/[0.08]'
   const mutedText = isDark ? 'text-neutral-400' : 'text-neutral-500'
@@ -567,7 +722,6 @@ export default function App() {
       <div
         className={`relative isolate grid h-dvh grid-rows-[auto_minmax(0,1fr)] overflow-hidden ${bgPage}`}
       >
-        {/* Subtle refraction backdrop across workspace so Liquid Glass lenses & summary cards have depth */}
         <div
           aria-hidden
           className="pointer-events-none absolute top-1/2 left-1/2 -z-10 grid -translate-x-1/2 -translate-y-1/2 grid-cols-[repeat(19,48px)]"
@@ -584,8 +738,9 @@ export default function App() {
           ))}
         </div>
 
+        {/* Sticky Frosted Glass Header with 3-Dot Quick Menu */}
         <header
-          className={`flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2.5 sm:px-5 ${headerBg} ${subtleBorder}`}
+          className={`relative z-30 flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2 sm:px-5 ${headerBg} ${subtleBorder}`}
         >
           <div className="flex min-w-0 items-center gap-2">
             <span
@@ -600,33 +755,258 @@ export default function App() {
               }`}
             />
             <span className="truncate text-sm font-semibold tracking-tight">RustProxy</span>
-            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.13</span>
+            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.14</span>
           </div>
 
-          <div className="shrink-0">
+          <div className="flex shrink-0 items-center gap-2">
             <GlassTabs
               key={`nav-${theme}`}
               aria-label="Navigation"
               size="sm"
               value={view}
-              onValueChange={(v) => setView(v as 'home' | 'settings')}
+              onValueChange={(v) => {
+                setView(v as 'home' | 'settings')
+                setScrolledDown(false)
+                mainScrollRef.current?.scrollTo({ top: 0 })
+              }}
               options={[
                 { value: 'home', label: 'Home', icon: <HomeIcon /> },
                 { value: 'settings', label: 'Settings', icon: <SlidersIcon /> },
               ]}
             />
+
+            {/* 3-Dot Liquid Glass Menu */}
+            <div ref={menuRef} className="relative">
+              <GlassButton
+                key={`more-btn-${theme}`}
+                size="sm"
+                material="clear"
+                pull={false}
+                aria-label="More actions"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((o) => !o)}
+                style={{ width: 34, height: 34, borderRadius: 9999, padding: 0 }}
+                className="flex items-center justify-center"
+              >
+                <MoreVerticalIcon className="size-4" />
+              </GlassButton>
+
+              {menuOpen && (
+                <div
+                  role="menu"
+                  className={`absolute top-11 right-0 z-50 w-60 overflow-hidden rounded-2xl border p-1.5 backdrop-blur-2xl backdrop-saturate-150 ${popoverCls}`}
+                >
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-white/35 to-transparent"
+                  />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void handlePasteFromClipboard()}
+                    className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors ${menuItemCls}`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <ClipboardIcon className="size-4 text-emerald-500" />
+                      Paste &amp; Import
+                    </span>
+                    <span className={`font-mono text-[10px] ${mutedText}`}>Ctrl+V</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      setQrOpen(true)
+                    }}
+                    className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors ${menuItemCls}`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <QrCodeIcon className="size-4 text-emerald-500" />
+                      Scan QR Code
+                    </span>
+                    <span className={`text-[10px] ${mutedText}`}>Cam / Img</span>
+                  </button>
+
+                  <div className={`my-1 border-t ${subtleBorder}`} />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={busy || state.config.subscriptions.length === 0}
+                    onClick={() => void handleUpdateSubs()}
+                    className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
+                  >
+                    <RefreshIcon className="size-4 opacity-80" />
+                    Update Subscriptions
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={pinging || state.config.profiles.length === 0}
+                    onClick={() => void handlePingAll()}
+                    className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
+                  >
+                    <ZapIcon className="size-4 opacity-80" />
+                    Ping All Servers
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={state.config.profiles.length < 2}
+                    onClick={() => void handleSortPing()}
+                    className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
+                  >
+                    <ArrowDownIcon className="size-4 opacity-80" />
+                    Sort by Lowest Ping
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!selected}
+                    onClick={() => void handleCopySelectedUri()}
+                    className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
+                  >
+                    <CopyIcon className="size-4 opacity-80" />
+                    Copy Selected Config
+                  </button>
+
+                  <div className={`my-1 border-t ${subtleBorder}`} />
+
+                  <div className="px-2 py-1.5">
+                    <p className={`mb-1.5 text-[10px] font-medium uppercase tracking-wider ${mutedText}`}>
+                      Quick Mode
+                    </p>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          ['SystemProxy', 'System'],
+                          ['Tun', 'TUN'],
+                          ['LocalOnly', 'Local'],
+                        ] as const
+                      ).map(([val, lbl]) => {
+                        const active = state.config.proxy_mode === val
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => {
+                              void handleModeChange(val)
+                              setMenuOpen(false)
+                            }}
+                            className={`cursor-pointer rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                              active
+                                ? 'bg-emerald-500/20 text-emerald-500 ring-1 ring-emerald-500/40'
+                                : isDark
+                                  ? 'bg-white/[0.05] text-neutral-300 hover:bg-white/[0.1]'
+                                  : 'bg-black/[0.04] text-neutral-700 hover:bg-black/[0.08]'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
-        <main className="min-h-0 overflow-hidden px-3 py-3 sm:px-5 sm:py-4">
+        {/* Scrollable Workspace with Floating Liquid Glass Mini-Bar on Scroll */}
+        <div
+          ref={mainScrollRef}
+          onScroll={handleMainScroll}
+          className="relative min-h-0 overflow-y-auto scroll-smooth px-3 py-3 sm:px-5 sm:py-4"
+        >
+          {/* Floating Liquid Glass Mini-Bar — glides down when user scrolls past the Connect Orb */}
+          {view === 'home' && (
+            <div
+              className={`sticky top-0 z-20 mx-auto max-w-[580px] transition-all duration-300 md:hidden ${
+                scrolledDown
+                  ? 'mb-3 translate-y-0 opacity-100'
+                  : 'pointer-events-none -mb-14 -translate-y-4 opacity-0'
+              }`}
+            >
+              <div
+                className={`flex items-center justify-between gap-2.5 rounded-2xl border px-3 py-2 backdrop-blur-2xl backdrop-saturate-150 ${popoverCls}`}
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  {selected ? (
+                    <FlagIcon code={selected.country} className="size-7" />
+                  ) : (
+                    <span className="size-7 rounded-full bg-neutral-500/20" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold">
+                      {selected ? cleanName(selected.name) : 'No server'}
+                    </p>
+                    <p
+                      className={`truncate font-mono text-[10px] tabular-nums ${
+                        state.running ? 'text-emerald-500' : mutedText
+                      }`}
+                    >
+                      {connecting
+                        ? 'Connecting...'
+                        : state.running && state.connected_secs !== null
+                          ? `${formatUptime(state.connected_secs)}${state.real_ping_ms !== null ? ` · ${state.real_ping_ms} ms` : ''}`
+                          : modeLabel}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <GlassButton
+                    key={`mini-orb-${theme}-${state.running}-${connecting}`}
+                    size="sm"
+                    material={orbMaterial}
+                    pull={false}
+                    aria-label={state.running ? 'Disconnect' : 'Connect'}
+                    disabled={connecting || (!state.running && !selected)}
+                    onClick={handleConnectToggle}
+                    style={{ width: 34, height: 34, borderRadius: 9999, padding: 0 }}
+                    className={`flex items-center justify-center ${
+                      state.running
+                        ? 'bg-gradient-to-br from-[#34d399] to-[#0d9488] text-white'
+                        : connecting
+                          ? 'bg-amber-400 text-neutral-950'
+                          : ''
+                    }`}
+                  >
+                    <PowerIcon className="size-4" />
+                  </GlassButton>
+
+                  <GlassButton
+                    key={`scroll-top-${theme}`}
+                    size="sm"
+                    material="clear"
+                    pull={false}
+                    aria-label="Scroll to top"
+                    onClick={scrollToTop}
+                    style={{ width: 30, height: 30, borderRadius: 9999, padding: 0 }}
+                    className="flex items-center justify-center"
+                  >
+                    <ArrowUpIcon className="size-3.5" />
+                  </GlassButton>
+                </div>
+              </div>
+            </div>
+          )}
+
           {view === 'home' ? (
-            <div className="mx-auto grid h-full w-full max-w-[580px] min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-3 md:max-w-[1040px] md:grid-cols-[330px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:gap-4 lg:grid-cols-[360px_minmax(0,1fr)]">
-              <div className="flex min-h-0 flex-col gap-3 md:overflow-y-auto md:pr-0.5">
+            <div className="mx-auto grid w-full max-w-[580px] grid-cols-1 gap-3.5 pb-6 md:h-full md:max-w-[1040px] md:grid-cols-[340px_minmax(0,1fr)] md:gap-4 md:pb-0 lg:grid-cols-[365px_minmax(0,1fr)]">
+              {/* Left Column: Connect Orb + Quick Import / QR / Paste */}
+              <div className="flex flex-col gap-3 md:sticky md:top-0 md:max-h-[calc(100dvh-5.5rem)] md:overflow-y-auto md:pr-0.5">
                 {/* Circular Liquid Glass Connect Orb Card */}
                 <section
                   className={`relative flex flex-col items-center gap-3.5 overflow-hidden rounded-2xl border px-4 py-5 ${panelCls}`}
                 >
-                  {/* Soft ambient glow behind the glass orb */}
                   <div
                     aria-hidden
                     className={`pointer-events-none absolute top-11 size-32 rounded-full blur-2xl transition-all duration-300 ${
@@ -676,6 +1056,7 @@ export default function App() {
                       />
                     </GlassButton>
                   </div>
+
                   <div className="relative flex flex-col items-center gap-0.5 text-center">
                     <p
                       className={`text-sm font-semibold ${
@@ -699,12 +1080,11 @@ export default function App() {
                       </p>
                     ) : (
                       <p className={`text-xs ${mutedText}`}>
-                        {selected ? 'Tap orb to connect' : 'Import or select a server'}
+                        {selected ? 'Tap orb to connect' : 'Paste link or scan QR'}
                       </p>
                     )}
                   </div>
 
-                  {/* Frosted Glass Selected Server Pill */}
                   <div
                     className={`relative flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 ${glassSummaryCardCls}`}
                   >
@@ -792,30 +1172,52 @@ export default function App() {
                   </section>
                 )}
 
-                <form onSubmit={handleImport} className="flex w-full items-center gap-2.5 p-0.5">
+                {/* Import Bar + Quick Paste & QR Glass Buttons */}
+                <form onSubmit={handleImportSubmit} className="flex w-full items-center gap-2 p-0.5">
                   <div className="min-w-0 flex-1">
                     <GlassInput
                       key={`import-in-${theme}`}
                       size="md"
                       aria-label="Config or subscription link"
-                      placeholder="Paste config or Sub URL..."
+                      placeholder="Paste link or press Ctrl+V..."
                       value={importText}
                       onValueChange={(val) => setImportText(val)}
                       start={<LinkIcon />}
                       className="w-full"
                     />
                   </div>
-                  <GlassButton
-                    key={`import-btn-${theme}`}
-                    type="submit"
-                    size="md"
-                    material="tinted"
-                    pull={false}
-                    disabled={busy || !importText.trim()}
-                    className="shrink-0 whitespace-nowrap bg-neutral-900 text-white dark:bg-white dark:text-neutral-950"
-                  >
-                    Import
-                  </GlassButton>
+
+                  {importText.trim() ? (
+                    <GlassButton
+                      key={`import-btn-${theme}`}
+                      type="submit"
+                      size="md"
+                      material="tinted"
+                      pull={false}
+                      disabled={busy}
+                      className="shrink-0 whitespace-nowrap bg-neutral-900 text-white dark:bg-white dark:text-neutral-950"
+                    >
+                      Import
+                    </GlassButton>
+                  ) : (
+                    <GlassButtonGroup key={`quick-imp-${theme}`} aria-label="Quick import" size="md">
+                      <GlassButtonGroupItem
+                        reveal="Paste"
+                        disabled={busy}
+                        onClick={() => void handlePasteFromClipboard()}
+                      >
+                        <ClipboardIcon />
+                      </GlassButtonGroupItem>
+                      <GlassButtonGroupSeparator />
+                      <GlassButtonGroupItem
+                        reveal="QR"
+                        disabled={busy}
+                        onClick={() => setQrOpen(true)}
+                      >
+                        <QrCodeIcon />
+                      </GlassButtonGroupItem>
+                    </GlassButtonGroup>
+                  )}
                 </form>
 
                 <div
@@ -828,7 +1230,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Right Column: Liquid Glass Subscription Summary Groups */}
+              {/* Right Column: Collapsible Liquid Glass Subscription Summary Groups */}
               <div className="flex min-h-0 flex-col gap-2.5">
                 <div className="flex shrink-0 items-center justify-between gap-2 px-0.5 py-0.5">
                   <div className="flex min-w-0 items-center gap-2">
@@ -855,7 +1257,7 @@ export default function App() {
                     <GlassButtonGroupItem
                       reveal="Ping"
                       disabled={pinging || state.config.profiles.length === 0}
-                      onClick={handlePingAll}
+                      onClick={() => void handlePingAll()}
                     >
                       <ZapIcon />
                     </GlassButtonGroupItem>
@@ -863,7 +1265,7 @@ export default function App() {
                       <GlassButtonGroupItem
                         reveal="Update"
                         disabled={busy}
-                        onClick={handleUpdateSubs}
+                        onClick={() => void handleUpdateSubs()}
                       >
                         <RefreshIcon />
                       </GlassButtonGroupItem>
@@ -872,7 +1274,7 @@ export default function App() {
                     <GlassButtonGroupItem
                       reveal="Sort"
                       disabled={state.config.profiles.length < 2}
-                      onClick={handleSortPing}
+                      onClick={() => void handleSortPing()}
                     >
                       <ArrowDownIcon />
                     </GlassButtonGroupItem>
@@ -880,14 +1282,18 @@ export default function App() {
                 </div>
 
                 <section
-                  className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border ${panelCls}`}
+                  className={`flex flex-col rounded-2xl border md:min-h-0 md:flex-1 md:overflow-hidden ${panelCls}`}
                 >
-                  <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
+                  <div className="p-2.5 md:min-h-0 md:flex-1 md:overflow-y-auto">
                     {serverGroups.length === 0 ? (
                       <div
-                        className={`flex h-full min-h-28 items-center justify-center px-4 text-center text-xs ${mutedText}`}
+                        className={`flex min-h-36 flex-col items-center justify-center gap-2 px-4 text-center text-xs ${mutedText}`}
                       >
-                        No servers yet. Paste a config or subscription link and press Import.
+                        <p>No servers yet.</p>
+                        <p className="text-[11px]">
+                          Press <span className="font-mono font-semibold">Ctrl+V</span>, tap Paste,
+                          or scan a QR code to get started.
+                        </p>
                       </div>
                     ) : (
                       <div className="flex flex-col gap-2.5">
@@ -907,13 +1313,11 @@ export default function App() {
                               key={group.key}
                               className={`relative overflow-hidden rounded-2xl border transition-all ${glassSummaryCardCls}`}
                             >
-                              {/* Specular top glass highlight */}
                               <span
                                 aria-hidden
                                 className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent"
                               />
 
-                              {/* Liquid Glass Summary Header */}
                               <div
                                 role="button"
                                 tabIndex={0}
@@ -959,7 +1363,7 @@ export default function App() {
                                       <span
                                         className={`size-1.5 shrink-0 rounded-full ${
                                           state.running
-                                            ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.85)]'
+                                            ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.85)]'
                                             : 'bg-neutral-400'
                                         }`}
                                       />
@@ -1000,7 +1404,7 @@ export default function App() {
                                             ? 'bg-rose-500'
                                             : frac > 0.65
                                               ? 'bg-amber-500'
-                                              : 'bg-emerald-500'
+                                              : 'bg-emerald-400'
                                         }`}
                                         style={{ width: `${Math.max(3, frac * 100)}%` }}
                                       />
@@ -1014,7 +1418,6 @@ export default function App() {
                                 )}
                               </div>
 
-                              {/* Expanded Server Rows */}
                               {open && (
                                 <ul
                                   className={`flex flex-col gap-0.5 border-t p-1.5 ${subtleBorder}`}
@@ -1092,264 +1495,270 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <div className="h-full overflow-y-auto px-0.5 pb-4">
-              <div className="mx-auto grid w-full max-w-[640px] grid-cols-1 gap-3 md:max-w-[980px] md:grid-cols-2 md:items-start md:gap-4">
-                <div className="flex flex-col gap-3">
-                  <section
-                    className={`flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between ${panelCls}`}
-                  >
+            <div className="mx-auto grid w-full max-w-[640px] grid-cols-1 gap-3 pb-6 md:max-w-[980px] md:grid-cols-2 md:items-start md:gap-4">
+              <div className="flex flex-col gap-3">
+                <section
+                  className={`flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between ${panelCls}`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">Theme</p>
+                    <p className={`text-xs ${mutedText}`}>Black, Dark, or Light appearance</p>
+                  </div>
+                  <div className="shrink-0">
+                    <GlassTabs
+                      key={`theme-tabs-${theme}`}
+                      aria-label="Theme"
+                      size="sm"
+                      value={theme}
+                      onValueChange={handleThemeChange}
+                      options={[
+                        { value: 'PitchBlack', label: 'Black' },
+                        { value: 'Dark', label: 'Dark' },
+                        { value: 'Light', label: 'Light' },
+                      ]}
+                    />
+                  </div>
+                </section>
+
+                <section className={`flex flex-col gap-4 rounded-2xl border p-4 ${panelCls}`}>
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
-                      <p className="text-sm font-medium">Theme</p>
-                      <p className={`text-xs ${mutedText}`}>Black, Dark, or Light appearance</p>
+                      <p className="text-sm font-medium">Routing Mode</p>
+                      <p className={`text-xs ${mutedText}`}>
+                        How Windows traffic enters the tunnel
+                      </p>
                     </div>
                     <div className="shrink-0">
                       <GlassTabs
-                        key={`theme-tabs-${theme}`}
-                        aria-label="Theme"
+                        key={`mode-tabs-${theme}`}
+                        aria-label="Routing mode"
                         size="sm"
-                        value={theme}
-                        onValueChange={handleThemeChange}
+                        value={state.config.proxy_mode}
+                        onValueChange={handleModeChange}
                         options={[
-                          { value: 'PitchBlack', label: 'Black' },
-                          { value: 'Dark', label: 'Dark' },
-                          { value: 'Light', label: 'Light' },
+                          { value: 'SystemProxy', label: 'System' },
+                          { value: 'Tun', label: 'TUN' },
+                          { value: 'LocalOnly', label: 'Local' },
                         ]}
                       />
                     </div>
-                  </section>
+                  </div>
 
-                  <section className={`flex flex-col gap-4 rounded-2xl border p-4 ${panelCls}`}>
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium">Routing Mode</p>
-                        <p className={`text-xs ${mutedText}`}>
-                          How Windows traffic enters the tunnel
-                        </p>
-                      </div>
-                      <div className="shrink-0">
-                        <GlassTabs
-                          key={`mode-tabs-${theme}`}
-                          aria-label="Routing mode"
-                          size="sm"
-                          value={state.config.proxy_mode}
-                          onValueChange={handleModeChange}
-                          options={[
-                            { value: 'SystemProxy', label: 'System' },
-                            { value: 'Tun', label: 'TUN' },
-                            { value: 'LocalOnly', label: 'Local' },
-                          ]}
+                  <div className={`border-t pt-3.5 ${subtleBorder}`}>
+                    <Switch
+                      key={`bypass-sw-${theme}`}
+                      label="Bypass .ir domains & local network"
+                      description="Direct connection for Iranian sites and LAN IPs"
+                      checked={state.config.bypass_iran}
+                      onChange={handleBypassChange}
+                      theme={isDark ? 'dark' : 'light'}
+                      color="#10b981"
+                      size="sm"
+                    />
+                  </div>
+
+                  <div className={`flex flex-col gap-2.5 border-t pt-3.5 ${subtleBorder}`}>
+                    <div>
+                      <p className="text-sm font-medium">Direct Bypass (Domains &amp; IPs)</p>
+                      <p className={`text-xs ${mutedText}`}>
+                        Direct system internet without VPN (domains, IPs, CIDR)
+                      </p>
+                    </div>
+
+                    <form
+                      onSubmit={handleAddBypassRule}
+                      className="flex w-full items-center gap-2.5 p-0.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <GlassInput
+                          key={`bypass-in-${theme}`}
+                          size="md"
+                          aria-label="Direct domain or IP"
+                          placeholder="digikala.com, 185.143.232.0/22..."
+                          value={bypassInput}
+                          onValueChange={(val) => setBypassInput(val)}
+                          className="w-full"
                         />
                       </div>
-                    </div>
-
-                    <div className={`border-t pt-3.5 ${subtleBorder}`}>
-                      <Switch
-                        key={`bypass-sw-${theme}`}
-                        label="Bypass .ir domains & local network"
-                        description="Direct connection for Iranian sites and LAN IPs"
-                        checked={state.config.bypass_iran}
-                        onChange={handleBypassChange}
-                        theme={isDark ? 'dark' : 'light'}
-                        color="#10b981"
-                        size="sm"
-                      />
-                    </div>
-
-                    <div className={`flex flex-col gap-2.5 border-t pt-3.5 ${subtleBorder}`}>
-                      <div>
-                        <p className="text-sm font-medium">Direct Bypass (Domains &amp; IPs)</p>
-                        <p className={`text-xs ${mutedText}`}>
-                          Direct system internet without VPN (domains, IPs, CIDR)
-                        </p>
-                      </div>
-
-                      <form
-                        onSubmit={handleAddBypassRule}
-                        className="flex w-full items-center gap-2.5 p-0.5"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <GlassInput
-                            key={`bypass-in-${theme}`}
-                            size="md"
-                            aria-label="Direct domain or IP"
-                            placeholder="digikala.com, 185.143.232.0/22..."
-                            value={bypassInput}
-                            onValueChange={(val) => setBypassInput(val)}
-                            className="w-full"
-                          />
-                        </div>
-                        <GlassButton
-                          key={`bypass-add-${theme}`}
-                          type="submit"
-                          size="md"
-                          material="tinted"
-                          pull={false}
-                          disabled={!bypassInput.trim()}
-                          className="shrink-0 whitespace-nowrap bg-neutral-900 text-white dark:bg-white dark:text-neutral-950"
-                        >
-                          Add
-                        </GlassButton>
-                      </form>
-
-                      {state.config.bypass_rules.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 pt-0.5">
-                          {state.config.bypass_rules.map((rule) => (
-                            <span
-                              key={rule}
-                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs ${subtleBorder} ${
-                                isDark ? 'bg-white/[0.04]' : 'bg-black/[0.03]'
-                              }`}
-                            >
-                              <span>{rule}</span>
-                              <button
-                                type="button"
-                                aria-label={`Remove ${rule}`}
-                                onClick={() => void handleRemoveBypassRule(rule)}
-                                className={`cursor-pointer opacity-60 hover:opacity-100 ${mutedText}`}
-                              >
-                                <CancelIcon className="size-3" />
-                              </button>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </section>
-                </div>
-
-                <div className="flex flex-col gap-3">
-                  <section className={`flex flex-col gap-3 rounded-2xl border p-4 ${panelCls}`}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-sm font-medium">
-                        Subscriptions ({state.config.subscriptions.length})
-                      </p>
                       <GlassButton
-                        key={`clear-srv-${theme}`}
-                        size="sm"
+                        key={`bypass-add-${theme}`}
+                        type="submit"
+                        size="md"
                         material="tinted"
                         pull={false}
-                        disabled={state.config.profiles.length === 0}
-                        onClick={handleClearServers}
-                        icon={<DeleteIcon />}
-                        iconPosition="start"
-                        className="shrink-0 whitespace-nowrap bg-rose-600/90 text-white"
+                        disabled={!bypassInput.trim()}
+                        className="shrink-0 whitespace-nowrap bg-neutral-900 text-white dark:bg-white dark:text-neutral-950"
                       >
-                        Clear Servers
+                        Add
                       </GlassButton>
-                    </div>
+                    </form>
 
-                    {state.config.subscriptions.length === 0 ? (
-                      <p className={`text-xs ${mutedText}`}>No subscriptions saved yet.</p>
-                    ) : (
-                      <div className="flex flex-col gap-2.5">
-                        {state.config.subscriptions.map((url) => {
-                          const info = state.config.sub_infos.find((s) => s.url === url)
-                          const used = info ? info.upload + info.download : 0
-                          const frac = info && info.total > 0 ? Math.min(1, used / info.total) : 0
-                          const exp = info ? formatExpire(info.expire) : null
-                          const count = state.config.profiles.filter((p) => p.sub_url === url).length
-
-                          return (
-                            <div key={url} className={`rounded-xl border p-3 ${glassSummaryCardCls}`}>
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="min-w-0">
-                                  <p className="truncate text-xs font-semibold">
-                                    {subDisplayName(url, info)}
-                                    <span className={`ml-2 font-mono font-normal ${mutedText}`}>
-                                      ({count})
-                                    </span>
-                                    {exp ? (
-                                      <span className="ml-2 font-normal text-amber-500">{exp}</span>
-                                    ) : null}
-                                  </p>
-                                  <p className={`truncate text-[11px] ${mutedText}`}>{url}</p>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleRemoveSub(url)}
-                                  className="shrink-0 cursor-pointer text-xs font-medium text-rose-500 hover:underline"
-                                >
-                                  Remove
-                                </button>
-                              </div>
-
-                              {info && info.total > 0 && (
-                                <div className="mt-2">
-                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-500/20">
-                                    <div
-                                      className={`h-full rounded-full ${
-                                        frac > 0.85
-                                          ? 'bg-rose-500'
-                                          : frac > 0.65
-                                            ? 'bg-amber-500'
-                                            : 'bg-emerald-500'
-                                      }`}
-                                      style={{ width: `${Math.max(3, frac * 100)}%` }}
-                                    />
-                                  </div>
-                                  <p className={`mt-1 text-[11px] tabular-nums ${mutedText}`}>
-                                    {formatBytes(used)} / {formatBytes(info.total)} (
-                                    {Math.round(frac * 100)}%)
-                                  </p>
-                                </div>
-                              )}
-                            </div>
-                          )
-                        })}
+                    {state.config.bypass_rules.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {state.config.bypass_rules.map((rule) => (
+                          <span
+                            key={rule}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs ${subtleBorder} ${
+                              isDark ? 'bg-white/[0.04]' : 'bg-black/[0.03]'
+                            }`}
+                          >
+                            <span>{rule}</span>
+                            <button
+                              type="button"
+                              aria-label={`Remove ${rule}`}
+                              onClick={() => void handleRemoveBypassRule(rule)}
+                              className={`cursor-pointer opacity-60 hover:opacity-100 ${mutedText}`}
+                            >
+                              <CancelIcon className="size-3" />
+                            </button>
+                          </span>
+                        ))}
                       </div>
                     )}
-                  </section>
+                  </div>
+                </section>
+              </div>
 
-                  <section className={`flex flex-col gap-2.5 rounded-2xl border p-4 ${panelCls}`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-medium">Core Logs</p>
-                      <GlassButtonGroup key={`log-act-${theme}`} aria-label="Log actions" size="sm">
-                        <GlassButtonGroupItem
-                          reveal="Copy"
-                          disabled={state.logs.length === 0}
-                          onClick={handleCopyLogs}
-                        >
-                          <CopyIcon />
-                        </GlassButtonGroupItem>
-                        <GlassButtonGroupItem
-                          reveal="Clear"
-                          disabled={state.logs.length === 0}
-                          onClick={handleClearLogs}
-                        >
-                          <DeleteIcon />
-                        </GlassButtonGroupItem>
-                      </GlassButtonGroup>
-                    </div>
-
-                    <div
-                      className={`max-h-56 overflow-y-auto rounded-xl border p-3 font-mono text-[11px] leading-relaxed select-text md:max-h-72 ${subtleBorder} ${
-                        isDark ? 'bg-black/40' : 'bg-neutral-100'
-                      }`}
+              <div className="flex flex-col gap-3">
+                <section className={`flex flex-col gap-3 rounded-2xl border p-4 ${panelCls}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm font-medium">
+                      Subscriptions ({state.config.subscriptions.length})
+                    </p>
+                    <GlassButton
+                      key={`clear-srv-${theme}`}
+                      size="sm"
+                      material="tinted"
+                      pull={false}
+                      disabled={state.config.profiles.length === 0}
+                      onClick={handleClearServers}
+                      icon={<DeleteIcon />}
+                      iconPosition="start"
+                      className="shrink-0 whitespace-nowrap bg-rose-600/90 text-white"
                     >
-                      {state.logs.length === 0 ? (
-                        <span className={mutedText}>No core logs yet.</span>
-                      ) : (
-                        state.logs.map((line, i) => {
-                          const cls =
-                            line.includes('FATAL') || line.includes('ERROR')
-                              ? 'text-rose-500'
-                              : line.includes('WARN')
-                                ? 'text-amber-500'
-                                : ''
-                          return (
-                            <div key={i} className={`break-all ${cls}`}>
-                              {line}
+                      Clear Servers
+                    </GlassButton>
+                  </div>
+
+                  {state.config.subscriptions.length === 0 ? (
+                    <p className={`text-xs ${mutedText}`}>No subscriptions saved yet.</p>
+                  ) : (
+                    <div className="flex flex-col gap-2.5">
+                      {state.config.subscriptions.map((url) => {
+                        const info = state.config.sub_infos.find((s) => s.url === url)
+                        const used = info ? info.upload + info.download : 0
+                        const frac = info && info.total > 0 ? Math.min(1, used / info.total) : 0
+                        const exp = info ? formatExpire(info.expire) : null
+                        const count = state.config.profiles.filter((p) => p.sub_url === url).length
+
+                        return (
+                          <div key={url} className={`rounded-xl border p-3 ${glassSummaryCardCls}`}>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-semibold">
+                                  {subDisplayName(url, info)}
+                                  <span className={`ml-2 font-mono font-normal ${mutedText}`}>
+                                    ({count})
+                                  </span>
+                                  {exp ? (
+                                    <span className="ml-2 font-normal text-amber-500">{exp}</span>
+                                  ) : null}
+                                </p>
+                                <p className={`truncate text-[11px] ${mutedText}`}>{url}</p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => void handleRemoveSub(url)}
+                                className="shrink-0 cursor-pointer text-xs font-medium text-rose-500 hover:underline"
+                              >
+                                Remove
+                              </button>
                             </div>
-                          )
-                        })
-                      )}
+
+                            {info && info.total > 0 && (
+                              <div className="mt-2">
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-500/20">
+                                  <div
+                                    className={`h-full rounded-full ${
+                                      frac > 0.85
+                                        ? 'bg-rose-500'
+                                        : frac > 0.65
+                                          ? 'bg-amber-500'
+                                          : 'bg-emerald-400'
+                                    }`}
+                                    style={{ width: `${Math.max(3, frac * 100)}%` }}
+                                  />
+                                </div>
+                                <p className={`mt-1 text-[11px] tabular-nums ${mutedText}`}>
+                                  {formatBytes(used)} / {formatBytes(info.total)} (
+                                  {Math.round(frac * 100)}%)
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
                     </div>
-                  </section>
-                </div>
+                  )}
+                </section>
+
+                <section className={`flex flex-col gap-2.5 rounded-2xl border p-4 ${panelCls}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-medium">Core Logs</p>
+                    <GlassButtonGroup key={`log-act-${theme}`} aria-label="Log actions" size="sm">
+                      <GlassButtonGroupItem
+                        reveal="Copy"
+                        disabled={state.logs.length === 0}
+                        onClick={handleCopyLogs}
+                      >
+                        <CopyIcon />
+                      </GlassButtonGroupItem>
+                      <GlassButtonGroupItem
+                        reveal="Clear"
+                        disabled={state.logs.length === 0}
+                        onClick={handleClearLogs}
+                      >
+                        <DeleteIcon />
+                      </GlassButtonGroupItem>
+                    </GlassButtonGroup>
+                  </div>
+
+                  <div
+                    className={`max-h-56 overflow-y-auto rounded-xl border p-3 font-mono text-[11px] leading-relaxed select-text md:max-h-72 ${subtleBorder} ${
+                      isDark ? 'bg-black/40' : 'bg-neutral-100'
+                    }`}
+                  >
+                    {state.logs.length === 0 ? (
+                      <span className={mutedText}>No core logs yet.</span>
+                    ) : (
+                      state.logs.map((line, i) => {
+                        const cls =
+                          line.includes('FATAL') || line.includes('ERROR')
+                            ? 'text-rose-500'
+                            : line.includes('WARN')
+                              ? 'text-amber-500'
+                              : ''
+                        return (
+                          <div key={i} className={`break-all ${cls}`}>
+                            {line}
+                          </div>
+                        )
+                      })
+                    )}
+                  </div>
+                </section>
               </div>
             </div>
           )}
-        </main>
+        </div>
+
+        <QrScannerModal
+          open={qrOpen}
+          isDark={isDark}
+          themeKey={theme}
+          onClose={() => setQrOpen(false)}
+          onDetected={(val) => void importRawValue(val, 'QR')}
+        />
 
         <GlassToaster side="bottom" align="end" />
       </div>

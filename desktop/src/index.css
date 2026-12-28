@@ -29,6 +29,21 @@ html.pitch-black #root {
   background-color: #070709;
 }
 
+@keyframes qr-scan-line {
+  0%, 100% {
+    transform: translateY(0%);
+    opacity: 0.7;
+  }
+  50% {
+    transform: translateY(210px);
+    opacity: 1;
+  }
+}
+
+.animate-qr-scan {
+  animation: qr-scan-line 2.2s ease-in-out infinite;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
