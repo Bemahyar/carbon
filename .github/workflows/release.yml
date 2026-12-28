@@ -37,9 +37,9 @@ jobs:
           npm run build
 
       - name: Build RustProxy Tauri v2 Binary (Release)
-        working-directory: desktop/src-tauri
+        working-directory: desktop
         shell: pwsh
-        run: cargo build --release
+        run: npx --yes @tauri-apps/cli@2 build --no-bundle
 
       - name: Prepare Windows binaries
         shell: pwsh

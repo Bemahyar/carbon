@@ -370,7 +370,7 @@ export default function App() {
             }`}
           />
           <span className="text-sm font-semibold tracking-tight">RustProxy</span>
-          <span className={`text-xs ${mutedText}`}>0.9.3</span>
+          <span className={`text-xs ${mutedText}`}>0.9.4</span>
         </div>
 
         <GlassTabs

@@ -1,11 +1,10 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "RustProxy",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "identifier": "com.bemahyar.rustproxy",
   "build": {
-    "frontendDist": "../dist",
-    "devUrl": "http://localhost:1420"
+    "frontendDist": "../dist"
   },
   "app": {
     "windows": [
