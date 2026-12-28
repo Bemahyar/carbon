@@ -444,17 +444,23 @@ export default function App() {
   const subtleBorder = isDark ? 'border-white/[0.08]' : 'border-black/[0.08]'
   const mutedText = isDark ? 'text-neutral-400' : 'text-neutral-500'
 
-  const connectBtnClass = connecting
-    ? 'w-full whitespace-nowrap bg-amber-500 text-neutral-950'
+  const orbRingCls = connecting
+    ? 'ring-amber-400/45 shadow-[0_0_32px_rgba(245,158,11,0.32)]'
     : state.running
-      ? 'w-full whitespace-nowrap bg-rose-600 text-white'
-      : 'w-full whitespace-nowrap bg-emerald-600 text-white'
+      ? 'ring-emerald-400/50 shadow-[0_0_36px_rgba(16,185,129,0.38)]'
+      : state.last_error
+        ? 'ring-rose-500/40 shadow-[0_0_24px_rgba(244,63,94,0.22)]'
+        : isDark
+          ? 'ring-white/[0.12] hover:ring-emerald-400/40 shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
+          : 'ring-black/[0.1] hover:ring-emerald-500/40 shadow-[0_8px_24px_rgba(0,0,0,0.08)]'
 
-  const connectBtnText = connecting
-    ? 'Connecting & Testing...'
+  const orbFillCls = connecting
+    ? 'bg-gradient-to-b from-amber-400 to-amber-600 text-neutral-950'
     : state.running
-      ? 'Disconnect'
-      : 'Connect'
+      ? 'bg-gradient-to-b from-emerald-400 to-emerald-600 text-white'
+      : isDark
+        ? 'bg-gradient-to-b from-white/[0.12] to-white/[0.04] text-neutral-100 hover:from-emerald-500/85 hover:to-emerald-600/90 hover:text-white'
+        : 'bg-gradient-to-b from-white to-neutral-100 text-neutral-800 hover:from-emerald-500 hover:to-emerald-600 hover:text-white'
 
   return (
     <GlassSurfaceProvider surface="hybrid">
@@ -493,7 +499,7 @@ export default function App() {
               }`}
             />
             <span className="truncate text-sm font-semibold tracking-tight">RustProxy</span>
-            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.7</span>
+            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.9</span>
           </div>
 
           <div className="shrink-0">
@@ -515,65 +521,98 @@ export default function App() {
           {view === 'home' ? (
             <div className="mx-auto grid h-full w-full max-w-[580px] min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-3 md:max-w-[1040px] md:grid-cols-[330px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:gap-4 lg:grid-cols-[360px_minmax(0,1fr)]">
               <div className="flex min-h-0 flex-col gap-3 md:overflow-y-auto md:pr-0.5">
-                <section className={`flex flex-col gap-3.5 rounded-2xl border p-3.5 sm:p-4 ${panelCls}`}>
-                  <div className="flex items-center justify-between gap-2.5">
-                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                      {selected ? (
-                        <>
-                          <FlagIcon code={selected.country} className="h-5 w-7" />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-semibold">
-                              {cleanName(selected.name)}
-                            </p>
-                            <p className={`truncate text-xs tabular-nums ${mutedText}`}>
-                              {modeLabel} · {selected.protocol}
-                              {selected.security && selected.security !== 'NONE'
-                                ? ` · ${selected.security}`
-                                : ''}
-                            </p>
-                          </div>
-                        </>
-                      ) : (
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold">No server selected</p>
-                          <p className={`text-xs ${mutedText}`}>
-                            Paste a config or subscription link below
-                          </p>
-                        </div>
-                      )}
-                    </div>
+                {/* Circular Connect Orb Card */}
+                <section
+                  className={`flex flex-col items-center gap-3.5 rounded-2xl border px-4 py-5 ${panelCls}`}
+                >
+                  <div className="relative flex items-center justify-center">
+                    {(connecting || state.running) && (
+                      <span
+                        aria-hidden
+                        className={`pointer-events-none absolute -inset-2 rounded-full border ${
+                          connecting
+                            ? 'animate-ping border-amber-400/40'
+                            : 'border-emerald-400/30'
+                        }`}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      aria-label={state.running ? 'Disconnect' : 'Connect'}
+                      disabled={connecting || (!state.running && !selected)}
+                      onClick={() => void handleConnectToggle()}
+                      className={`group relative flex size-24 cursor-pointer items-center justify-center rounded-full ring-2 transition-all duration-200 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45 ${orbRingCls} ${orbFillCls}`}
+                    >
+                      <span
+                        aria-hidden
+                        className="pointer-events-none absolute inset-x-3 top-1.5 h-7 rounded-full bg-gradient-to-b from-white/35 to-transparent"
+                      />
+                      <PowerIcon
+                        className={`size-9 transition-transform duration-200 group-hover:scale-105 ${
+                          connecting ? 'animate-pulse' : ''
+                        }`}
+                      />
+                    </button>
+                  </div>
 
-                    {state.running && state.connected_secs !== null && (
-                      <div className="shrink-0 text-right">
-                        <p className="font-mono text-xs font-semibold text-emerald-500 tabular-nums">
-                          {formatUptime(state.connected_secs)}
-                        </p>
-                        {state.real_ping_ms !== null && (
-                          <p className={`font-mono text-[11px] tabular-nums ${mutedText}`}>
-                            {state.real_ping_ms} ms
-                          </p>
-                        )}
-                      </div>
+                  <div className="flex flex-col items-center gap-0.5 text-center">
+                    <p
+                      className={`text-sm font-semibold ${
+                        connecting
+                          ? 'text-amber-400'
+                          : state.running
+                            ? 'text-emerald-500'
+                            : ''
+                      }`}
+                    >
+                      {connecting
+                        ? 'Connecting...'
+                        : state.running
+                          ? 'Connected'
+                          : 'Disconnected'}
+                    </p>
+                    {state.running && state.connected_secs !== null ? (
+                      <p className={`font-mono text-xs tabular-nums ${mutedText}`}>
+                        {formatUptime(state.connected_secs)}
+                        {state.real_ping_ms !== null ? ` · ${state.real_ping_ms} ms` : ''}
+                      </p>
+                    ) : (
+                      <p className={`text-xs ${mutedText}`}>
+                        {selected ? 'Tap circle to connect' : 'Import or select a server'}
+                      </p>
                     )}
                   </div>
 
-                  <div className="p-0.5">
-                    <GlassButton
-                      key={`connect-${theme}`}
-                      size="lg"
-                      material="tinted"
-                      pull={false}
-                      disabled={connecting || (!state.running && !selected)}
-                      onClick={handleConnectToggle}
-                      icon={<PowerIcon />}
-                      iconPosition="start"
-                      className={connectBtnClass}
-                    >
-                      {connectBtnText}
-                    </GlassButton>
+                  {/* Selected Server Compact Pill */}
+                  <div
+                    className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 ${subtleBorder} ${
+                      isDark ? 'bg-white/[0.03]' : 'bg-black/[0.025]'
+                    }`}
+                  >
+                    {selected ? (
+                      <>
+                        <FlagIcon code={selected.country} className="size-7" />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-semibold">
+                            {cleanName(selected.name)}
+                          </p>
+                          <p className={`truncate text-[11px] tabular-nums ${mutedText}`}>
+                            {modeLabel} · {selected.protocol}
+                            {selected.security && selected.security !== 'NONE'
+                              ? ` · ${selected.security}`
+                              : ''}
+                          </p>
+                        </div>
+                      </>
+                    ) : (
+                      <p className={`w-full text-center text-xs ${mutedText}`}>
+                        No server selected
+                      </p>
+                    )}
                   </div>
                 </section>
 
+                {/* Error Diagnostics Card */}
                 {state.last_error && (
                   <section
                     role="alert"
@@ -608,7 +647,7 @@ export default function App() {
                     )}
 
                     <div
-                      className={`max-h-20 overflow-y-auto rounded-lg border border-rose-500/20 px-2.5 py-2 font-mono text-[11px] break-all select-text ${
+                      className={`max-h-24 overflow-y-auto rounded-lg border border-rose-500/20 px-2.5 py-2 font-mono text-[11px] whitespace-pre-wrap break-all select-text ${
                         isDark ? 'bg-black/40 text-rose-300' : 'bg-white/90 text-rose-700'
                       }`}
                     >
@@ -742,7 +781,7 @@ export default function App() {
                               }`}
                             >
                               <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                                <FlagIcon code={p.country} />
+                                <FlagIcon code={p.country} className="size-6" />
                                 <span className="truncate text-[13px] font-medium">
                                   {cleanName(p.name)}
                                 </span>

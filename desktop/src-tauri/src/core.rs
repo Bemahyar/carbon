@@ -4,8 +4,8 @@ use crate::sysproxy;
 use serde_json::json;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
-use std::net::IpAddr;
-use std::path::PathBuf;
+use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -93,19 +93,77 @@ fn split_bypass_rules(rules: &[String], bypass_iran: bool) -> (Vec<String>, Vec<
     (domains, ip_cidrs)
 }
 
+fn detect_singbox_version(singbox_path: &Path) -> (String, bool) {
+    let mut cmd = Command::new(singbox_path);
+    cmd.arg("version")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+
+    let Ok(out) = cmd.output() else {
+        return ("unknown".into(), false);
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let first_line = text.lines().next().unwrap_or("").trim().to_string();
+
+    // Parse "sing-box version 1.12.x"
+    let mut is_v12_plus = false;
+    for token in first_line.split_whitespace() {
+        let clean = token.trim_start_matches('v');
+        let parts: Vec<&str> = clean.split('.').collect();
+        if parts.len() >= 2 {
+            if let (Ok(maj), Ok(min)) = (
+                parts[0].parse::<u32>(),
+                parts[1]
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect::<String>()
+                    .parse::<u32>(),
+            ) {
+                is_v12_plus = maj > 1 || (maj == 1 && min >= 12);
+                break;
+            }
+        }
+    }
+
+    (
+        if first_line.is_empty() {
+            "unknown".into()
+        } else {
+            first_line
+        },
+        is_v12_plus,
+    )
+}
+
+pub fn wait_for_local_port(local_port: u16, max_wait_ms: u64) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], local_port));
+    let deadline = Instant::now() + Duration::from_millis(max_wait_ms);
+    while Instant::now() < deadline {
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(80));
+    }
+    false
+}
+
 pub fn test_proxy_connectivity(local_port: u16) -> Result<u32, String> {
     let proxy = ureq::Proxy::new(format!("http://127.0.0.1:{}", local_port))
         .map_err(|e| format!("Local proxy init error: {}", e))?;
     let agent = ureq::AgentBuilder::new()
         .proxy(proxy)
-        .timeout_connect(Duration::from_secs(4))
-        .timeout_read(Duration::from_secs(4))
-        .timeout(Duration::from_secs(5))
+        .timeout_connect(Duration::from_secs(5))
+        .timeout_read(Duration::from_secs(5))
+        .timeout(Duration::from_secs(6))
         .build();
 
     let urls = [
         "http://cp.cloudflare.com/generate_204",
         "http://www.gstatic.com/generate_204",
+        "https://cp.cloudflare.com/generate_204",
     ];
     let mut last_err = String::new();
     for url in urls {
@@ -126,13 +184,13 @@ pub fn test_proxy_connectivity(local_port: u16) -> Result<u32, String> {
 pub fn explain_error(raw: &str) -> String {
     let lower = raw.to_ascii_lowercase();
     if lower.contains("reality verification failed") {
-        "احراز هویت Reality ناموفق بود: ساعت ویندوز را Sync کنید (Settings → Date & time → Sync now)، یا سرور/کلید pbk این نود نامعتبر یا مسدود است.".into()
+        "احراز هویت Reality ناموفق بود: ساعت ویندوز را Sync کنید، یا سرور/کلید pbk این نود نامعتبر یا مسدود است.".into()
     } else if lower.contains("xhttp") || lower.contains("splithttp") {
         "این سرور از پروتکل xhttp/splithttp استفاده می‌کند که توسط هسته فعلی پشتیبانی نمی‌شود. سرور دیگری انتخاب کنید.".into()
     } else if lower.contains("wintun") || lower.contains("access is denied") || lower.contains("tun") {
         "ساخت کارت شبکه TUN با خطای دسترسی یا آنتی‌ویروس مواجه شد. حالت Routing را روی System بگذارید یا برنامه را Run as administrator کنید.".into()
     } else if lower.contains("timeout") || lower.contains("timed out") {
-        "سرور پاسخ نداد (Timeout): احتمالاً IP یا پورت سرور روی اینترنت فعلی شما فیلتر یا خاموش است. سرور دیگری تست کنید.".into()
+        "سرور پاسخ نداد (Timeout): احتمالاً IP یا پورت سرور روی اینترنت فعلی فیلتر یا خاموش است. سرور دیگری تست کنید.".into()
     } else if lower.contains("connection refused") || lower.contains("reset by peer") || lower.contains("eof") {
         "اتصال توسط سرور یا شبکه بسته شد (EOF / Refused). احتمال اختلال در مسیر سرور یا فیلتر بودن پورت وجود دارد.".into()
     } else if lower.contains("no such host") || lower.contains("dns") {
@@ -175,11 +233,11 @@ impl CoreManager {
         }
     }
 
-    fn push_log(&self, line: String) {
+    pub fn push_log(&self, line: String) {
         if let Ok(mut l) = self.logs.lock() {
             l.push(line);
-            if l.len() > 100 {
-                let excess = l.len() - 100;
+            if l.len() > 120 {
+                let excess = l.len() - 120;
                 l.drain(0..excess);
             }
         }
@@ -214,6 +272,14 @@ impl CoreManager {
         let proxy_outbound = uri_to_outbound(uri)?;
         let (direct_domains, direct_ips) = split_bypass_rules(bypass_rules, bypass_iran);
 
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_else(|| PathBuf::from("."));
+
+        let singbox_path = exe_dir.join("sing-box.exe");
+        let (ver_str, is_v12_plus) = detect_singbox_version(&singbox_path);
+
         let mut inbounds = vec![json!({
             "type": "mixed",
             "tag": "mixed-in",
@@ -233,14 +299,6 @@ impl CoreManager {
             }));
         }
 
-        let mut dns_rules = vec![json!({ "outbound": "any", "server": "local" })];
-        if !direct_domains.is_empty() {
-            dns_rules.push(json!({
-                "domain_suffix": direct_domains.clone(),
-                "server": "local"
-            }));
-        }
-
         let mut route_rules = vec![
             json!({ "action": "sniff" }),
             json!({ "protocol": "dns", "action": "hijack-dns" }),
@@ -249,7 +307,7 @@ impl CoreManager {
 
         if !direct_domains.is_empty() {
             route_rules.push(json!({
-                "domain_suffix": direct_domains,
+                "domain_suffix": direct_domains.clone(),
                 "outbound": "direct"
             }));
         }
@@ -260,42 +318,84 @@ impl CoreManager {
             }));
         }
 
+        let (dns_cfg, route_cfg) = if is_v12_plus {
+            let mut dns_rules = Vec::new();
+            if !direct_domains.is_empty() {
+                dns_rules.push(json!({
+                    "domain_suffix": direct_domains,
+                    "server": "local"
+                }));
+            }
+            (
+                json!({
+                    "servers": [
+                        {
+                            "type": "https",
+                            "tag": "remote",
+                            "server": "1.1.1.1",
+                            "server_port": 443,
+                            "path": "/dns-query",
+                            "detour": "proxy"
+                        },
+                        {
+                            "type": "local",
+                            "tag": "local"
+                        }
+                    ],
+                    "rules": dns_rules,
+                    "final": "remote",
+                    "strategy": "prefer_ipv4"
+                }),
+                json!({
+                    "auto_detect_interface": true,
+                    "default_domain_resolver": "local",
+                    "rules": route_rules,
+                    "final": "proxy"
+                }),
+            )
+        } else {
+            let mut dns_rules = vec![json!({ "outbound": "any", "server": "local" })];
+            if !direct_domains.is_empty() {
+                dns_rules.push(json!({
+                    "domain_suffix": direct_domains,
+                    "server": "local"
+                }));
+            }
+            (
+                json!({
+                    "servers": [
+                        { "tag": "remote", "address": "https://1.1.1.1/dns-query", "detour": "proxy" },
+                        { "tag": "local", "address": "local", "detour": "direct" }
+                    ],
+                    "rules": dns_rules,
+                    "final": "remote",
+                    "strategy": "prefer_ipv4"
+                }),
+                json!({
+                    "auto_detect_interface": true,
+                    "rules": route_rules,
+                    "final": "proxy"
+                }),
+            )
+        };
+
         let full_config = json!({
             "log": {
                 "level": "info",
                 "timestamp": false
             },
-            "dns": {
-                "servers": [
-                    { "tag": "remote", "address": "https://1.1.1.1/dns-query", "detour": "proxy" },
-                    { "tag": "local", "address": "local", "detour": "direct" }
-                ],
-                "rules": dns_rules,
-                "final": "remote",
-                "strategy": "prefer_ipv4"
-            },
+            "dns": dns_cfg,
             "inbounds": inbounds,
             "outbounds": [
                 proxy_outbound,
                 { "type": "direct", "tag": "direct" }
             ],
-            "route": {
-                "auto_detect_interface": true,
-                "rules": route_rules,
-                "final": "proxy"
-            }
+            "route": route_cfg
         });
 
         let config_path = std::env::temp_dir().join("rust_proxy_runtime.json");
         fs::write(&config_path, serde_json::to_string_pretty(&full_config).unwrap())
             .map_err(|e| format!("Failed writing runtime config: {}", e))?;
-
-        let exe_dir = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-            .unwrap_or_else(|| PathBuf::from("."));
-
-        let singbox_path = exe_dir.join("sing-box.exe");
 
         let mut cmd = Command::new(&singbox_path);
         cmd.current_dir(&exe_dir)
@@ -330,7 +430,9 @@ impl CoreManager {
         }
 
         self.push_log(format!(
-            "Core started ({:?}, port {}, {} custom bypass rule(s))",
+            "Core started: {} (schema: {}, mode: {:?}, port: {}, custom bypass: {})",
+            ver_str,
+            if is_v12_plus { "v1.12+" } else { "v1.11" },
             mode,
             local_port,
             bypass_rules.len()
@@ -378,15 +480,15 @@ fn spawn_reader<R: Read + Send + 'static>(
         let buf = BufReader::new(reader);
         for line in buf.lines().flatten() {
             let clean = strip_ansi(&line);
-            if clean.contains("FATAL") || clean.contains("ERROR") {
+            if clean.contains("FATAL") || clean.contains("ERROR") || clean.contains("fatal") {
                 if let Ok(mut err) = last_error.lock() {
                     *err = Some(clean.clone());
                 }
             }
             if let Ok(mut l) = logs.lock() {
                 l.push(clean);
-                if l.len() > 100 {
-                    let excess = l.len() - 100;
+                if l.len() > 120 {
+                    let excess = l.len() - 120;
                     l.drain(0..excess);
                 }
             }

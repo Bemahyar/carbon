@@ -6,7 +6,7 @@ mod parser;
 mod storage;
 mod sysproxy;
 
-use core::{explain_error, normalize_bypass_entry, test_proxy_connectivity, CoreManager};
+use core::{explain_error, normalize_bypass_entry, test_proxy_connectivity, wait_for_local_port, CoreManager};
 use serde::Serialize;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
@@ -284,13 +284,15 @@ async fn connect(index: usize, state: State<'_, SharedState>) -> Result<BackendS
         (port, profile.name)
     };
 
-    // Wait briefly for sing-box init, then send a real HTTP probe through the proxy
+    // Wait dynamically for local proxy port (up to 2.5s), then send a real HTTP/HTTPS probe
     let probe_res = tauri::async_runtime::spawn_blocking(move || {
-        thread::sleep(Duration::from_millis(380));
+        if !wait_for_local_port(local_port, 2500) {
+            thread::sleep(Duration::from_millis(200));
+            return Err(format!("Local proxy port 127.0.0.1:{} did not open.", local_port));
+        }
         let res = test_proxy_connectivity(local_port);
         if res.is_err() {
-            // Give sing-box stderr reader time to flush exact ERROR/FATAL line
-            thread::sleep(Duration::from_millis(220));
+            thread::sleep(Duration::from_millis(250));
         }
         res
     })
@@ -334,11 +336,28 @@ async fn connect(index: usize, state: State<'_, SharedState>) -> Result<BackendS
             inner.status = format!("Connected: {} ({} ms)", profile_name, ms);
         }
         Err(probe_err) => {
-            let raw_err = inner
-                .core
-                .get_last_error()
-                .unwrap_or_else(|| format!("Tunnel check failed: {}", probe_err));
-            // Stop broken tunnel so Windows System Proxy isn't left stuck
+            inner.core.push_log(format!("Probe error: {}", probe_err));
+            let core_err = inner.core.get_last_error();
+            let raw_err = match core_err {
+                Some(ce) => format!("{}\n({})", ce, probe_err),
+                None => {
+                    let recent: Vec<String> = inner
+                        .core
+                        .get_logs()
+                        .into_iter()
+                        .rev()
+                        .take(3)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect();
+                    if recent.is_empty() {
+                        format!("Tunnel check failed: {}", probe_err)
+                    } else {
+                        recent.join("\n")
+                    }
+                }
+            };
             inner.core.stop();
             inner.connected_at = None;
             inner.real_ping_ms = None;
