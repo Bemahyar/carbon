@@ -163,7 +163,7 @@ function subDisplayName(url: string, info?: SubInfo): string {
 
 function pingColorCls(ms: number | null): string {
   if (ms === null) return ''
-  return ms < 200 ? 'text-emerald-500' : ms < 550 ? 'text-amber-500' : 'text-rose-500'
+  return ms < 200 ? 'text-emerald-600 dark:text-emerald-400' : ms < 550 ? 'text-amber-500 dark:text-amber-400' : 'text-rose-500 dark:text-rose-400'
 }
 
 export default function App() {
@@ -553,14 +553,14 @@ export default function App() {
 
   const orbMaterial = connecting || state.running ? 'tinted' : 'clear'
   const orbCls = connecting
-    ? 'bg-amber-500 text-neutral-950 shadow-[0_0_32px_rgba(245,158,11,0.35)]'
+    ? 'bg-gradient-to-br from-amber-300/95 via-amber-400/90 to-orange-500/90 text-neutral-950 ring-1 ring-amber-200/55 shadow-[0_0_32px_rgba(251,191,36,0.36),inset_0_1px_1px_rgba(255,255,255,0.55)]'
     : state.running
-      ? 'bg-emerald-500 text-white shadow-[0_0_36px_rgba(16,185,129,0.4)]'
+      ? 'bg-gradient-to-br from-[#34d399]/95 via-[#10b981]/88 to-[#0d9488]/95 text-white ring-1 ring-emerald-200/45 shadow-[0_0_34px_rgba(16,185,129,0.42),0_12px_28px_-8px_rgba(13,148,136,0.55),inset_0_1px_1.5px_rgba(255,255,255,0.48)]'
       : state.last_error
-        ? 'text-rose-500 shadow-[0_0_24px_rgba(244,63,94,0.22)]'
+        ? 'bg-gradient-to-br from-rose-500/20 to-red-600/15 text-rose-400 ring-1 ring-rose-400/35 shadow-[0_0_26px_rgba(244,63,94,0.22),inset_0_1px_1px_rgba(255,255,255,0.18)]'
         : isDark
-          ? 'text-neutral-100'
-          : 'text-neutral-800'
+          ? 'bg-gradient-to-b from-white/[0.11] to-white/[0.03] text-neutral-100 ring-1 ring-white/[0.15] hover:ring-emerald-400/45 hover:text-emerald-300 shadow-[0_10px_26px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.2)]'
+          : 'bg-gradient-to-b from-white/95 to-neutral-100/80 text-neutral-800 ring-1 ring-black/[0.1] hover:ring-emerald-500/45 hover:text-emerald-600 shadow-[0_10px_24px_rgba(0,0,0,0.08),inset_0_1px_1px_rgba(255,255,255,0.95)]'
 
   return (
     <GlassSurfaceProvider surface="hybrid">
@@ -593,14 +593,14 @@ export default function App() {
                 connecting
                   ? 'animate-pulse bg-amber-400'
                   : state.running
-                    ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.65)]'
+                    ? 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.75)]'
                     : state.last_error
                       ? 'bg-rose-500'
                       : 'bg-neutral-500/60'
               }`}
             />
             <span className="truncate text-sm font-semibold tracking-tight">RustProxy</span>
-            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.12</span>
+            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.13</span>
           </div>
 
           <div className="shrink-0">
@@ -629,27 +629,27 @@ export default function App() {
                   {/* Soft ambient glow behind the glass orb */}
                   <div
                     aria-hidden
-                    className={`pointer-events-none absolute top-12 size-28 rounded-full blur-2xl transition-colors duration-300 ${
+                    className={`pointer-events-none absolute top-11 size-32 rounded-full blur-2xl transition-all duration-300 ${
                       connecting
-                        ? 'bg-amber-500/25'
+                        ? 'bg-gradient-to-tr from-orange-500/25 via-amber-400/30 to-yellow-300/20'
                         : state.running
-                          ? 'bg-emerald-500/30'
+                          ? 'bg-gradient-to-tr from-teal-500/35 via-emerald-400/30 to-green-300/20'
                           : state.last_error
                             ? 'bg-rose-500/20'
                             : isDark
-                              ? 'bg-white/[0.06]'
-                              : 'bg-black/[0.05]'
+                              ? 'bg-white/[0.05]'
+                              : 'bg-emerald-500/[0.06]'
                     }`}
                   />
 
-                  <div className="relative flex items-center justify-center p-1">
+                  <div className="relative flex items-center justify-center p-1.5">
                     {(connecting || state.running) && (
                       <span
                         aria-hidden
                         className={`pointer-events-none absolute inset-0 rounded-full border ${
                           connecting
                             ? 'animate-ping border-amber-400/45'
-                            : 'border-emerald-400/35'
+                            : 'border-emerald-300/35 shadow-[0_0_18px_rgba(52,211,153,0.22)]'
                         }`}
                       />
                     )}
@@ -663,19 +663,26 @@ export default function App() {
                       disabled={connecting || (!state.running && !selected)}
                       onClick={handleConnectToggle}
                       style={{ width: 96, height: 96, borderRadius: 9999, padding: 0 }}
-                      className={`flex items-center justify-center ${orbCls}`}
+                      className={`flex items-center justify-center transition-all duration-200 ${orbCls}`}
                     >
-                      <PowerIcon className={`size-9 ${connecting ? 'animate-pulse' : ''}`} />
+                      <PowerIcon
+                        className={`size-9 transition-transform duration-200 ${
+                          connecting
+                            ? 'animate-pulse'
+                            : state.running
+                              ? 'drop-shadow-[0_0_10px_rgba(255,255,255,0.55)]'
+                              : ''
+                        }`}
+                      />
                     </GlassButton>
                   </div>
-
                   <div className="relative flex flex-col items-center gap-0.5 text-center">
                     <p
                       className={`text-sm font-semibold ${
                         connecting
                           ? 'text-amber-400'
                           : state.running
-                            ? 'text-emerald-500'
+                            ? 'text-emerald-600 dark:text-emerald-400'
                             : ''
                       }`}
                     >
