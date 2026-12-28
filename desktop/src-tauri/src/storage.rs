@@ -79,6 +79,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub bypass_iran: bool,
     #[serde(default)]
+    pub bypass_rules: Vec<String>,
+    #[serde(default)]
     pub theme: ThemeMode,
 }
 
@@ -92,6 +94,7 @@ impl Default for AppConfig {
             proxy_mode: ProxyMode::SystemProxy,
             local_port: 10808,
             bypass_iran: true,
+            bypass_rules: Vec::new(),
             theme: ThemeMode::PitchBlack,
         }
     }
