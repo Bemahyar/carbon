@@ -143,13 +143,19 @@ fn extract_profiles(text: &str, sub_url: Option<&str>) -> Vec<Profile> {
         .collect()
 }
 
+fn query_params_lower(url: &Url) -> HashMap<String, String> {
+    url.query_pairs()
+        .map(|(k, v)| (k.to_ascii_lowercase(), v.into_owned()))
+        .collect()
+}
+
 pub fn parse_single_profile(uri: &str, sub_url: Option<&str>) -> Option<Profile> {
     let sub = sub_url.map(|s| s.to_string());
     if uri.starts_with("vless://") {
         let parsed = Url::parse(uri).ok()?;
         let server = parsed.host_str()?.trim_matches(&['[', ']'][..]).to_string();
         let port = parsed.port().unwrap_or(443);
-        let params: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
+        let params = query_params_lower(&parsed);
         let name = parsed
             .fragment()
             .map(percent_decode)
@@ -189,7 +195,7 @@ pub fn parse_single_profile(uri: &str, sub_url: Option<&str>) -> Option<Profile>
         let parsed = Url::parse(uri).ok()?;
         let server = parsed.host_str()?.trim_matches(&['[', ']'][..]).to_string();
         let port = parsed.port().unwrap_or(443);
-        let params: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
+        let params = query_params_lower(&parsed);
         let name = parsed
             .fragment()
             .map(percent_decode)
@@ -347,21 +353,21 @@ pub fn uri_to_outbound(uri: &str) -> Result<Value, String> {
 }
 
 fn apply_transport(outbound: &mut Value, net_type: &str, params: &HashMap<String, String>) {
-    match net_type {
+    match net_type.to_ascii_lowercase().as_str() {
         "ws" => {
             let mut ws = json!({
                 "type": "ws",
                 "path": params.get("path").cloned().unwrap_or_else(|| "/".to_string())
             });
             if let Some(host) = params.get("host").filter(|h| !h.is_empty()) {
-                ws["headers"] = json!({ "Host": host });
+                ws["headers"] = json!({ "Host": host.trim() });
             }
             outbound["transport"] = ws;
         }
         "grpc" => {
             outbound["transport"] = json!({
                 "type": "grpc",
-                "service_name": params.get("serviceName").cloned().unwrap_or_default()
+                "service_name": params.get("servicename").cloned().unwrap_or_default()
             });
         }
         "httpupgrade" => {
@@ -370,7 +376,7 @@ fn apply_transport(outbound: &mut Value, net_type: &str, params: &HashMap<String
                 "path": params.get("path").cloned().unwrap_or_else(|| "/".to_string())
             });
             if let Some(host) = params.get("host").filter(|h| !h.is_empty()) {
-                hu["host"] = json!(host);
+                hu["host"] = json!(host.trim());
             }
             outbound["transport"] = hu;
         }
@@ -389,54 +395,86 @@ fn apply_transport(outbound: &mut Value, net_type: &str, params: &HashMap<String
     }
 }
 
+fn normalize_reality_pbk(raw: &str) -> String {
+    // sing-box requires RawURLEncoding (base64url without '=').
+    // query_pairs() turns '+' into ' ', so restore it first then convert to URL-safe.
+    raw.trim()
+        .replace(' ', "+")
+        .replace('+', "-")
+        .replace('/', "_")
+        .trim_end_matches('=')
+        .to_string()
+}
+
 fn build_tls_from_params(
     server: &str,
     security: &str,
     params: &HashMap<String, String>,
 ) -> Option<Value> {
-    if security != "tls" && security != "reality" {
+    let sec = security.to_ascii_lowercase();
+    if sec != "tls" && sec != "reality" {
         return None;
     }
 
     let sni = params
         .get("sni")
+        .map(|s| s.trim())
         .filter(|s| !s.is_empty())
-        .or_else(|| params.get("host").filter(|s| !s.is_empty()))
-        .cloned()
-        .unwrap_or_else(|| server.to_string());
+        .or_else(|| params.get("host").map(|s| s.trim()).filter(|s| !s.is_empty()))
+        .unwrap_or(server)
+        .to_string();
+
+    let fp = params
+        .get("fp")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("chrome")
+        .to_string();
 
     let mut tls = json!({
         "enabled": true,
         "server_name": sni,
         "utls": {
             "enabled": true,
-            "fingerprint": params.get("fp").filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| "chrome".to_string())
+            "fingerprint": fp
         }
     });
 
-    if let Some(insec) = params.get("allowInsecure").or_else(|| params.get("insecure")) {
-        if insec == "1" || insec.eq_ignore_ascii_case("true") {
-            tls["insecure"] = json!(true);
-        }
-    }
-
-    if let Some(alpn) = params.get("alpn").filter(|s| !s.is_empty()) {
-        let list: Vec<String> = alpn
-            .split(',')
+    if sec == "reality" {
+        let pbk = params
+            .get("pbk")
+            .map(|s| normalize_reality_pbk(s))
+            .unwrap_or_default();
+        let sid = params
+            .get("sid")
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        if !list.is_empty() {
-            tls["alpn"] = json!(list);
-        }
-    }
+            .unwrap_or_default();
 
-    if security == "reality" {
         tls["reality"] = json!({
             "enabled": true,
-            "public_key": params.get("pbk").cloned().unwrap_or_default(),
-            "short_id": params.get("sid").cloned().unwrap_or_default()
+            "public_key": pbk,
+            "short_id": sid
         });
+    } else {
+        if let Some(insec) = params
+            .get("allowinsecure")
+            .or_else(|| params.get("insecure"))
+        {
+            if insec == "1" || insec.eq_ignore_ascii_case("true") {
+                tls["insecure"] = json!(true);
+            }
+        }
+
+        if let Some(alpn) = params.get("alpn").filter(|s| !s.trim().is_empty()) {
+            let list: Vec<String> = alpn
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !list.is_empty() {
+                tls["alpn"] = json!(list);
+            }
+        }
     }
 
     Some(tls)
@@ -444,14 +482,14 @@ fn build_tls_from_params(
 
 fn vless_to_outbound(uri: &str) -> Result<Value, String> {
     let url = Url::parse(uri).map_err(|_| "Invalid VLESS URI".to_string())?;
-    let uuid = percent_decode(url.username());
+    let uuid = percent_decode(url.username()).trim().to_string();
     let server = url
         .host_str()
         .ok_or("Missing server host")?
         .trim_matches(&['[', ']'][..]);
     let port = url.port().unwrap_or(443);
 
-    let params: HashMap<String, String> = url.query_pairs().into_owned().collect();
+    let params = query_params_lower(&url);
     let security = params.get("security").map(|s| s.as_str()).unwrap_or("none");
     let net_type = params.get("type").map(|s| s.as_str()).unwrap_or("tcp");
 
@@ -463,7 +501,7 @@ fn vless_to_outbound(uri: &str) -> Result<Value, String> {
         "uuid": uuid,
     });
 
-    if let Some(flow) = params.get("flow").filter(|f| !f.is_empty()) {
+    if let Some(flow) = params.get("flow").map(|s| s.trim()).filter(|f| !f.is_empty()) {
         outbound["flow"] = json!(flow);
     }
 
@@ -484,7 +522,7 @@ fn trojan_to_outbound(uri: &str) -> Result<Value, String> {
         .trim_matches(&['[', ']'][..]);
     let port = url.port().unwrap_or(443);
 
-    let params: HashMap<String, String> = url.query_pairs().into_owned().collect();
+    let params = query_params_lower(&url);
     let security = params.get("security").map(|s| s.as_str()).unwrap_or("tls");
     let net_type = params.get("type").map(|s| s.as_str()).unwrap_or("tcp");
 
@@ -558,7 +596,7 @@ fn vmess_to_outbound(uri: &str) -> Result<Value, String> {
     }
     if !path.is_empty() {
         params.insert("path".into(), path.clone());
-        params.insert("serviceName".into(), path);
+        params.insert("servicename".into(), path);
     }
 
     if net == "tcp" && header_type == "http" {

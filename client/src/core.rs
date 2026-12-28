@@ -38,8 +38,8 @@ impl CoreManager {
     fn push_log(&self, line: String) {
         if let Ok(mut l) = self.logs.lock() {
             l.push(line);
-            if l.len() > 150 {
-                let excess = l.len() - 150;
+            if l.len() > 80 {
+                let excess = l.len() - 80;
                 l.drain(0..excess);
             }
         }
@@ -104,15 +104,21 @@ impl CoreManager {
         }
 
         let full_config = json!({
-            "log": { "level": "info", "timestamp": false },
+            "log": {
+                "level": "info",
+                "timestamp": false,
+                "disable_color": true
+            },
             "dns": {
                 "servers": [
                     { "tag": "remote", "address": "https://1.1.1.1/dns-query", "detour": "proxy" },
-                    { "tag": "local", "address": "8.8.8.8", "detour": "direct" }
+                    { "tag": "local", "address": "local", "detour": "direct" }
                 ],
                 "rules": [
                     { "outbound": "any", "server": "local" }
-                ]
+                ],
+                "final": "remote",
+                "strategy": "prefer_ipv4"
             },
             "inbounds": inbounds,
             "outbounds": [
@@ -139,6 +145,8 @@ impl CoreManager {
 
         let mut cmd = Command::new(&singbox_path);
         cmd.current_dir(&exe_dir)
+            .env("GOGC", "30")
+            .env("GOMEMLIMIT", "32MiB")
             .arg("run")
             .arg("-c")
             .arg(&config_path)
@@ -188,8 +196,8 @@ fn spawn_reader<R: Read + Send + 'static>(reader: R, logs: Arc<Mutex<Vec<String>
         for line in buf.lines().flatten() {
             if let Ok(mut l) = logs.lock() {
                 l.push(line);
-                if l.len() > 150 {
-                    let excess = l.len() - 150;
+                if l.len() > 80 {
+                    let excess = l.len() - 80;
                     l.drain(0..excess);
                 }
             }
