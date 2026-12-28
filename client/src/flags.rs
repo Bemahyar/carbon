@@ -350,6 +350,6 @@ pub fn draw_flag(ui: &mut egui::Ui, code: &str, size: egui::Vec2) {
     p.rect_stroke(
         rect,
         r,
-        egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 42)),
+        egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(128, 128, 128, 85)),
     );
 }

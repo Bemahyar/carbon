@@ -12,28 +12,83 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use storage::{AppConfig, Profile, ProxyMode, SubInfo};
+use storage::{AppConfig, Profile, ProxyMode, SubInfo, ThemeMode};
 
-// Clean Minimal Dark Palette
-const BG_MAIN: egui::Color32 = egui::Color32::from_rgb(16, 18, 23);
-const BG_SURFACE: egui::Color32 = egui::Color32::from_rgb(23, 26, 34);
-const BG_HOVER: egui::Color32 = egui::Color32::from_rgb(31, 35, 46);
-const BG_INPUT: egui::Color32 = egui::Color32::from_rgb(13, 15, 20);
-const BORDER: egui::Color32 = egui::Color32::from_rgb(40, 45, 58);
+#[derive(Clone, Copy)]
+struct Palette {
+    bg_main: egui::Color32,
+    bg_surface: egui::Color32,
+    bg_hover: egui::Color32,
+    bg_input: egui::Color32,
+    border: egui::Color32,
+    text_main: egui::Color32,
+    text_muted: egui::Color32,
+    accent: egui::Color32,
+    accent_text: egui::Color32,
+    selected_bg: egui::Color32,
+    green: egui::Color32,
+    amber: egui::Color32,
+    red: egui::Color32,
+    is_dark: bool,
+}
 
-const TEXT_MAIN: egui::Color32 = egui::Color32::from_rgb(240, 244, 248);
-const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(138, 148, 166);
-
-const ACCENT: egui::Color32 = egui::Color32::from_rgb(59, 130, 246);
-const GREEN: egui::Color32 = egui::Color32::from_rgb(16, 185, 129);
-const AMBER: egui::Color32 = egui::Color32::from_rgb(245, 158, 11);
-const RED: egui::Color32 = egui::Color32::from_rgb(239, 68, 68);
+fn palette_for(mode: ThemeMode) -> Palette {
+    match mode {
+        ThemeMode::PitchBlack => Palette {
+            bg_main: egui::Color32::from_rgb(7, 7, 9),
+            bg_surface: egui::Color32::from_rgb(15, 15, 18),
+            bg_hover: egui::Color32::from_rgb(24, 24, 29),
+            bg_input: egui::Color32::from_rgb(11, 11, 14),
+            border: egui::Color32::from_rgb(34, 34, 40),
+            text_main: egui::Color32::from_rgb(244, 244, 246),
+            text_muted: egui::Color32::from_rgb(138, 138, 148),
+            accent: egui::Color32::from_rgb(244, 244, 246),
+            accent_text: egui::Color32::from_rgb(10, 10, 12),
+            selected_bg: egui::Color32::from_rgb(28, 28, 34),
+            green: egui::Color32::from_rgb(22, 185, 129),
+            amber: egui::Color32::from_rgb(245, 158, 11),
+            red: egui::Color32::from_rgb(239, 68, 68),
+            is_dark: true,
+        },
+        ThemeMode::Dark => Palette {
+            bg_main: egui::Color32::from_rgb(22, 23, 27),
+            bg_surface: egui::Color32::from_rgb(30, 32, 38),
+            bg_hover: egui::Color32::from_rgb(40, 42, 50),
+            bg_input: egui::Color32::from_rgb(18, 19, 23),
+            border: egui::Color32::from_rgb(50, 53, 62),
+            text_main: egui::Color32::from_rgb(238, 240, 244),
+            text_muted: egui::Color32::from_rgb(148, 152, 164),
+            accent: egui::Color32::from_rgb(238, 240, 244),
+            accent_text: egui::Color32::from_rgb(20, 21, 25),
+            selected_bg: egui::Color32::from_rgb(44, 47, 56),
+            green: egui::Color32::from_rgb(22, 185, 129),
+            amber: egui::Color32::from_rgb(245, 158, 11),
+            red: egui::Color32::from_rgb(239, 68, 68),
+            is_dark: true,
+        },
+        ThemeMode::Light => Palette {
+            bg_main: egui::Color32::from_rgb(245, 246, 248),
+            bg_surface: egui::Color32::from_rgb(255, 255, 255),
+            bg_hover: egui::Color32::from_rgb(236, 238, 242),
+            bg_input: egui::Color32::from_rgb(248, 249, 251),
+            border: egui::Color32::from_rgb(224, 226, 232),
+            text_main: egui::Color32::from_rgb(20, 22, 26),
+            text_muted: egui::Color32::from_rgb(112, 118, 128),
+            accent: egui::Color32::from_rgb(24, 24, 28),
+            accent_text: egui::Color32::from_rgb(255, 255, 255),
+            selected_bg: egui::Color32::from_rgb(235, 237, 242),
+            green: egui::Color32::from_rgb(16, 158, 110),
+            amber: egui::Color32::from_rgb(217, 119, 6),
+            red: egui::Color32::from_rgb(220, 38, 38),
+            is_dark: false,
+        },
+    }
+}
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum View {
-    Main,
-    Subs,
-    Logs,
+    Home,
+    Settings,
 }
 
 enum ImportMsg {
@@ -50,9 +105,9 @@ struct ProxyApp {
     config: AppConfig,
     core: CoreManager,
     view: View,
+    was_running: bool,
     connected_at: Option<Instant>,
     import_text: String,
-    search_text: String,
     status_msg: String,
     is_loading: bool,
     is_pinging: bool,
@@ -65,20 +120,21 @@ struct ProxyApp {
 impl ProxyApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         load_system_fonts(&cc.egui_ctx);
-        apply_minimal_theme(&cc.egui_ctx);
         let mut config = AppConfig::load();
         for p in &mut config.profiles {
             parser::enrich_profile(p);
         }
+        apply_theme(&cc.egui_ctx, config.theme);
+
         let (import_tx, import_rx) = mpsc::channel();
         let (ping_tx, ping_rx) = mpsc::channel();
         Self {
             config,
             core: CoreManager::new(),
-            view: View::Main,
+            view: View::Home,
+            was_running: false,
             connected_at: None,
             import_text: String::new(),
-            search_text: String::new(),
             status_msg: "Ready".into(),
             is_loading: false,
             is_pinging: false,
@@ -185,11 +241,13 @@ impl ProxyApp {
                     self.config.bypass_iran,
                 ) {
                     Ok(_) => {
+                        self.was_running = true;
                         self.connected_at = Some(Instant::now());
                         self.status_msg =
                             format!("Connected: {}", flags::clean_display_name(&profile.name));
                     }
                     Err(e) => {
+                        self.was_running = false;
                         self.connected_at = None;
                         self.status_msg = e;
                     }
@@ -198,6 +256,13 @@ impl ProxyApp {
         } else {
             self.status_msg = "Select a server first.".into();
         }
+    }
+
+    fn disconnect(&mut self) {
+        self.was_running = false;
+        self.connected_at = None;
+        self.core.stop();
+        self.status_msg = "Disconnected".into();
     }
 
     fn poll_background(&mut self) {
@@ -259,7 +324,7 @@ impl ProxyApp {
                 }
                 PingMsg::Done => {
                     self.is_pinging = false;
-                    self.status_msg = "Ping finished.".into();
+                    self.status_msg = "Ping test complete.".into();
                     ping_changed = true;
                 }
             }
@@ -269,66 +334,62 @@ impl ProxyApp {
         }
     }
 
-    fn ui_main(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_running: bool) {
+    fn ui_home(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette, is_running: bool) {
         let selected_profile = self
             .config
             .selected_index
             .and_then(|i| self.config.profiles.get(i))
             .cloned();
 
-        // Compact Connection Card
-        card_frame().show(ui, |ui| {
+        let mode_tag = match self.config.proxy_mode {
+            ProxyMode::SystemProxy => "System",
+            ProxyMode::Tun => "TUN",
+            ProxyMode::LocalOnly => "Local",
+        };
+
+        // 1. Clean Connection Card
+        card_frame(pal).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                // Selected Server Summary
                 if let Some(p) = &selected_profile {
                     flags::draw_flag(ui, &p.country, egui::vec2(28.0, 18.0));
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
                     ui.vertical(|ui| {
                         ui.label(
                             egui::RichText::new(flags::clean_display_name(&p.name))
-                                .size(13.5)
+                                .size(14.0)
                                 .strong()
-                                .color(TEXT_MAIN),
+                                .color(pal.text_main),
                         );
-                        let sub_line = match (is_running, self.connected_at) {
-                            (true, Some(t)) => format!(
-                                "{} • {} • {}",
-                                p.protocol,
-                                format_uptime(t.elapsed().as_secs()),
-                                p.ping_ms
-                                    .map(|ms| format!("{} ms", ms))
-                                    .unwrap_or_else(|| "--".into())
-                            ),
-                            _ => format!(
-                                "{} • {}:{}",
-                                p.protocol, p.server, p.port
-                            ),
+                        let meta = match (is_running, self.connected_at) {
+                            (true, Some(t)) => {
+                                format!("{} • {} • {}", mode_tag, p.protocol, format_uptime(t.elapsed().as_secs()))
+                            }
+                            _ => format!("{} • {}", mode_tag, p.protocol),
                         };
-                        ui.label(egui::RichText::new(sub_line).size(11.0).color(TEXT_MUTED));
+                        ui.label(egui::RichText::new(meta).size(11.5).color(pal.text_muted));
                     });
                 } else {
                     ui.vertical(|ui| {
                         ui.label(
                             egui::RichText::new("No server selected")
-                                .size(13.5)
+                                .size(14.0)
                                 .strong()
-                                .color(TEXT_MAIN),
+                                .color(pal.text_main),
                         );
                         ui.label(
-                            egui::RichText::new("Paste a config or subscription below")
-                                .size(11.0)
-                                .color(TEXT_MUTED),
+                            egui::RichText::new("Paste a link below to get started")
+                                .size(11.5)
+                                .color(pal.text_muted),
                         );
                     });
                 }
 
-                // Connect / Disconnect Pill Button
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (btn_txt, btn_fill) = if is_running {
-                        ("Disconnect", RED)
+                        ("Disconnect", pal.red)
                     } else {
-                        ("Connect", GREEN)
+                        ("Connect", pal.green)
                     };
                     let btn = egui::Button::new(
                         egui::RichText::new(btn_txt)
@@ -338,73 +399,13 @@ impl ProxyApp {
                     )
                     .fill(btn_fill)
                     .stroke(egui::Stroke::NONE)
-                    .rounding(egui::Rounding::same(6.0))
-                    .min_size(egui::vec2(96.0, 32.0));
+                    .rounding(egui::Rounding::same(7.0))
+                    .min_size(egui::vec2(104.0, 34.0));
 
                     if ui.add(btn).clicked() {
                         if is_running {
-                            self.core.stop();
-                            self.connected_at = None;
-                            self.status_msg = "Disconnected".into();
+                            self.disconnect();
                         } else {
-                            self.connect_selected();
-                        }
-                    }
-                });
-            });
-
-            ui.add_space(10.0);
-
-            // Clean Mode Selector + Bypass .ir
-            ui.horizontal(|ui| {
-                let mut mode_changed = false;
-                let modes = [
-                    (ProxyMode::SystemProxy, "System"),
-                    (ProxyMode::Tun, "TUN"),
-                    (ProxyMode::LocalOnly, "Local"),
-                ];
-                for (mode, label) in modes {
-                    let active = self.config.proxy_mode == mode;
-                    let fill = if active {
-                        egui::Color32::from_rgba_unmultiplied(59, 130, 246, 36)
-                    } else {
-                        BG_INPUT
-                    };
-                    let stroke = if active {
-                        egui::Stroke::new(1.0, ACCENT)
-                    } else {
-                        egui::Stroke::new(1.0, BORDER)
-                    };
-                    let btn = egui::Button::new(
-                        egui::RichText::new(label)
-                            .size(11.5)
-                            .color(if active { TEXT_MAIN } else { TEXT_MUTED }),
-                    )
-                    .fill(fill)
-                    .stroke(stroke)
-                    .rounding(egui::Rounding::same(5.0))
-                    .min_size(egui::vec2(64.0, 24.0));
-
-                    if ui.add(btn).clicked() && !active {
-                        self.config.proxy_mode = mode;
-                        mode_changed = true;
-                    }
-                }
-
-                if mode_changed {
-                    self.config.save();
-                    if is_running {
-                        self.connect_selected();
-                    }
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .checkbox(&mut self.config.bypass_iran, "Bypass .ir")
-                        .changed()
-                    {
-                        self.config.save();
-                        if is_running {
                             self.connect_selected();
                         }
                     }
@@ -414,55 +415,43 @@ impl ProxyApp {
 
         ui.add_space(10.0);
 
-        // Import Bar
+        // 2. Clean Import Row
         ui.horizontal(|ui| {
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.import_text)
-                    .hint_text("vless / vmess / trojan / ss / Sub URL...")
-                    .desired_width(ui.available_width() - 72.0),
+                    .hint_text("Paste config or subscription link...")
+                    .desired_width(ui.available_width() - 78.0),
             );
             if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 self.start_import(ctx);
             }
-            if ui
-                .add_enabled(
-                    !self.is_loading,
-                    egui::Button::new(egui::RichText::new("Import").color(egui::Color32::WHITE))
-                        .fill(ACCENT)
-                        .stroke(egui::Stroke::NONE),
-                )
-                .clicked()
-            {
+            let import_btn = egui::Button::new(
+                egui::RichText::new("Import")
+                    .size(12.5)
+                    .strong()
+                    .color(pal.accent_text),
+            )
+            .fill(pal.accent)
+            .stroke(egui::Stroke::NONE)
+            .rounding(egui::Rounding::same(6.0))
+            .min_size(egui::vec2(70.0, 26.0));
+
+            if ui.add_enabled(!self.is_loading, import_btn).clicked() {
                 self.start_import(ctx);
             }
         });
 
-        ui.add_space(6.0);
+        ui.add_space(10.0);
 
-        // Search + Compact Action Bar
+        // 3. Minimal Server List Header
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search_text)
-                    .hint_text("Search servers...")
-                    .desired_width(155.0),
+            ui.label(
+                egui::RichText::new(format!("Servers ({})", self.config.profiles.len()))
+                    .size(12.0)
+                    .strong()
+                    .color(pal.text_muted),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Clear").clicked() {
-                    self.core.stop();
-                    self.connected_at = None;
-                    self.config.profiles.clear();
-                    self.config.selected_index = None;
-                    self.config.save();
-                }
-                if ui.small_button("Sort").clicked() {
-                    self.config
-                        .profiles
-                        .sort_by_key(|p| p.ping_ms.unwrap_or(u32::MAX));
-                    if !self.config.profiles.is_empty() {
-                        self.config.selected_index = Some(0);
-                    }
-                    self.config.save();
-                }
                 if ui
                     .add_enabled(!self.is_pinging, egui::Button::new("Ping").small())
                     .clicked()
@@ -481,54 +470,43 @@ impl ProxyApp {
 
         ui.add_space(6.0);
 
-        // Clean Single-Row Server List
-        let query = self.search_text.to_lowercase();
+        // 4. Clean Server List
         let mut select_idx = None;
         let mut connect_idx = None;
         let mut delete_idx = None;
 
         egui::Frame::none()
-            .fill(BG_SURFACE)
-            .stroke(egui::Stroke::new(1.0, BORDER))
+            .fill(pal.bg_surface)
+            .stroke(egui::Stroke::new(1.0, pal.border))
             .rounding(egui::Rounding::same(8.0))
             .inner_margin(egui::Margin::same(6.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.set_min_height((ui.available_height() - 22.0).max(160.0));
+                ui.set_min_height((ui.available_height() - 24.0).max(180.0));
 
                 egui::ScrollArea::vertical()
-                    .id_salt("main_servers")
+                    .id_salt("home_servers")
                     .show(ui, |ui| {
                         if self.config.profiles.is_empty() {
-                            ui.add_space(40.0);
+                            ui.add_space(50.0);
                             ui.vertical_centered(|ui| {
                                 ui.label(
-                                    egui::RichText::new("No servers yet. Paste a link above and click Import.")
-                                        .size(12.0)
-                                        .color(TEXT_MUTED),
+                                    egui::RichText::new("No servers yet.")
+                                        .size(12.5)
+                                        .color(pal.text_muted),
                                 );
                             });
                         }
 
                         for (i, profile) in self.config.profiles.iter().enumerate() {
-                            let country_full = flags::country_name(&profile.country).to_lowercase();
-                            if !query.is_empty()
-                                && !profile.name.to_lowercase().contains(&query)
-                                && !profile.protocol.to_lowercase().contains(&query)
-                                && !profile.country.to_lowercase().contains(&query)
-                                && !country_full.contains(&query)
-                            {
-                                continue;
-                            }
-
                             let selected = self.config.selected_index == Some(i);
                             let row_fill = if selected {
-                                egui::Color32::from_rgba_unmultiplied(59, 130, 246, 30)
+                                pal.selected_bg
                             } else {
                                 egui::Color32::TRANSPARENT
                             };
                             let row_stroke = if selected {
-                                egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(59, 130, 246, 120))
+                                egui::Stroke::new(1.0, pal.border)
                             } else {
                                 egui::Stroke::NONE
                             };
@@ -537,16 +515,16 @@ impl ProxyApp {
                                 .fill(row_fill)
                                 .stroke(row_stroke)
                                 .rounding(egui::Rounding::same(6.0))
-                                .inner_margin(egui::Margin::symmetric(8.0, 6.0))
+                                .inner_margin(egui::Margin::symmetric(10.0, 7.0))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.horizontal(|ui| {
                                         flags::draw_flag(ui, &profile.country, egui::vec2(22.0, 15.0));
-                                        ui.add_space(4.0);
+                                        ui.add_space(6.0);
                                         ui.label(
                                             egui::RichText::new(flags::clean_display_name(&profile.name))
-                                                .size(12.5)
-                                                .color(if selected { TEXT_MAIN } else { egui::Color32::from_rgb(215, 222, 232) }),
+                                                .size(13.0)
+                                                .color(pal.text_main),
                                         );
 
                                         ui.with_layout(
@@ -556,8 +534,8 @@ impl ProxyApp {
                                                     .add(
                                                         egui::Button::new(
                                                             egui::RichText::new("×")
-                                                                .size(13.0)
-                                                                .color(TEXT_MUTED),
+                                                                .size(14.0)
+                                                                .color(pal.text_muted),
                                                         )
                                                         .frame(false),
                                                     )
@@ -568,16 +546,11 @@ impl ProxyApp {
                                                 if let Some(ms) = profile.ping_ms {
                                                     ui.label(
                                                         egui::RichText::new(format!("{} ms", ms))
-                                                            .size(11.0)
+                                                            .size(11.5)
                                                             .monospace()
-                                                            .color(ping_color(ms)),
+                                                            .color(ping_color(ms, pal)),
                                                     );
                                                 }
-                                                ui.label(
-                                                    egui::RichText::new(&profile.protocol)
-                                                        .size(10.0)
-                                                        .color(TEXT_MUTED),
-                                                );
                                             },
                                         );
                                     });
@@ -610,157 +583,269 @@ impl ProxyApp {
             self.config.save();
         }
 
-        // Subtle Footer Status
+        // Quiet Footer
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(&self.status_msg).size(11.0).color(TEXT_MUTED));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(format!("{} servers", self.config.profiles.len()))
-                        .size(11.0)
-                        .color(TEXT_MUTED),
-                );
-            });
-        });
+        ui.label(egui::RichText::new(&self.status_msg).size(11.5).color(pal.text_muted));
     }
 
-    fn ui_subs(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Subscriptions").size(15.0).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add_enabled(
-                        !self.is_loading,
-                        egui::Button::new(egui::RichText::new("Update All").color(egui::Color32::WHITE))
-                            .fill(ACCENT)
-                            .stroke(egui::Stroke::NONE),
-                    )
-                    .clicked()
-                {
-                    self.start_refresh_subs(ctx);
-                }
-            });
-        });
-        ui.add_space(8.0);
+    fn ui_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette, is_running: bool) {
+        egui::ScrollArea::vertical().id_salt("settings_scroll").show(ui, |ui| {
+            // 1. Theme Section
+            card_frame(pal).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    egui::RichText::new("Theme")
+                        .size(13.0)
+                        .strong()
+                        .color(pal.text_main),
+                );
+                ui.add_space(6.0);
 
-        let mut remove_url: Option<String> = None;
+                ui.horizontal(|ui| {
+                    let themes = [
+                        (ThemeMode::PitchBlack, "Black"),
+                        (ThemeMode::Dark, "Dark"),
+                        (ThemeMode::Light, "Light"),
+                    ];
+                    let btn_w = (ui.available_width() - 12.0) / 3.0;
+                    for (t, label) in themes {
+                        let active = self.config.theme == t;
+                        let btn = egui::Button::new(
+                            egui::RichText::new(label)
+                                .size(12.5)
+                                .color(if active { pal.accent_text } else { pal.text_main }),
+                        )
+                        .fill(if active { pal.accent } else { pal.bg_input })
+                        .stroke(egui::Stroke::new(1.0, if active { pal.accent } else { pal.border }))
+                        .rounding(egui::Rounding::same(6.0))
+                        .min_size(egui::vec2(btn_w, 28.0));
 
-        egui::ScrollArea::vertical().id_salt("subs_scroll").show(ui, |ui| {
-            if self.config.subscriptions.is_empty() {
-                ui.add_space(24.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(egui::RichText::new("No subscriptions saved.").color(TEXT_MUTED));
-                });
-            }
-
-            for url in &self.config.subscriptions {
-                let info = self.config.sub_infos.iter().find(|s| &s.url == url);
-                let title = info.map(|i| i.title.as_str()).unwrap_or("Subscription");
-                let count = self
-                    .config
-                    .profiles
-                    .iter()
-                    .filter(|p| p.sub_url.as_deref() == Some(url.as_str()))
-                    .count();
-
-                card_frame().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(title).size(13.0).strong());
-                        ui.label(
-                            egui::RichText::new(format!("({} nodes)", count))
-                                .size(11.0)
-                                .color(TEXT_MUTED),
-                        );
-                        if let Some(exp) = info.and_then(|i| format_expire(i.expire)) {
-                            ui.label(egui::RichText::new(exp).size(11.0).color(AMBER));
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(egui::Button::new(egui::RichText::new("Remove").size(11.0).color(RED)).frame(false))
-                                .clicked()
-                            {
-                                remove_url = Some(url.clone());
-                            }
-                        });
-                    });
-
-                    if let Some(i) = info {
-                        let used = i.upload.saturating_add(i.download);
-                        if i.total > 0 {
-                            ui.add_space(6.0);
-                            let frac = (used as f32 / i.total as f32).clamp(0.0, 1.0);
-                            draw_progress_bar(ui, frac);
-                            ui.add_space(3.0);
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "{} / {} ({:.0}%)",
-                                    format_bytes(used),
-                                    format_bytes(i.total),
-                                    frac * 100.0
-                                ))
-                                .size(11.0)
-                                .color(TEXT_MUTED),
-                            );
+                        if ui.add(btn).clicked() && !active {
+                            self.config.theme = t;
+                            self.config.save();
+                            apply_theme(ctx, t);
                         }
                     }
                 });
+            });
+
+            ui.add_space(10.0);
+
+            // 2. Connection & Routing Section
+            card_frame(pal).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    egui::RichText::new("Routing Mode")
+                        .size(13.0)
+                        .strong()
+                        .color(pal.text_main),
+                );
                 ui.add_space(6.0);
-            }
-        });
 
-        if let Some(url) = remove_url {
-            self.config.subscriptions.retain(|u| u != &url);
-            self.config.sub_infos.retain(|s| s.url != url);
-            self.config
-                .profiles
-                .retain(|p| p.sub_url.as_deref() != Some(url.as_str()));
-            self.config.selected_index = None;
-            self.config.save();
-            self.status_msg = "Subscription removed.".into();
-        }
-    }
+                let mut mode_changed = false;
+                ui.horizontal(|ui| {
+                    let modes = [
+                        (ProxyMode::SystemProxy, "System Proxy"),
+                        (ProxyMode::Tun, "TUN (VPN)"),
+                        (ProxyMode::LocalOnly, "Local :10808"),
+                    ];
+                    let btn_w = (ui.available_width() - 12.0) / 3.0;
+                    for (m, label) in modes {
+                        let active = self.config.proxy_mode == m;
+                        let btn = egui::Button::new(
+                            egui::RichText::new(label)
+                                .size(12.0)
+                                .color(if active { pal.accent_text } else { pal.text_main }),
+                        )
+                        .fill(if active { pal.accent } else { pal.bg_input })
+                        .stroke(egui::Stroke::new(1.0, if active { pal.accent } else { pal.border }))
+                        .rounding(egui::Rounding::same(6.0))
+                        .min_size(egui::vec2(btn_w, 28.0));
 
-    fn ui_logs(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let logs = self.core.get_logs();
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Core Logs").size(15.0).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Clear").clicked() {
-                    self.core.clear_logs();
+                        if ui.add(btn).clicked() && !active {
+                            self.config.proxy_mode = m;
+                            mode_changed = true;
+                        }
+                    }
+                });
+
+                if mode_changed {
+                    self.config.save();
+                    if is_running {
+                        self.connect_selected();
+                    }
                 }
-                if ui.small_button("Copy").clicked() {
-                    ctx.copy_text(logs.join("\n"));
-                    self.status_msg = "Logs copied.".into();
+
+                ui.add_space(8.0);
+                if ui
+                    .checkbox(&mut self.config.bypass_iran, "Direct .ir domains & local network")
+                    .changed()
+                {
+                    self.config.save();
+                    if is_running {
+                        self.connect_selected();
+                    }
                 }
             });
-        });
-        ui.add_space(6.0);
 
-        egui::Frame::none()
-            .fill(BG_INPUT)
-            .stroke(egui::Stroke::new(1.0, BORDER))
-            .rounding(egui::Rounding::same(8.0))
-            .inner_margin(egui::Margin::same(8.0))
-            .show(ui, |ui| {
+            ui.add_space(10.0);
+
+            // 3. Subscriptions & Tools Section
+            card_frame(pal).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.set_min_height(ui.available_height());
-                egui::ScrollArea::vertical()
-                    .id_salt("logs_scroll")
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        for line in logs {
-                            let col = if line.contains("ERROR") || line.contains("FATAL") {
-                                RED
-                            } else if line.contains("WARN") {
-                                AMBER
-                            } else {
-                                TEXT_MAIN
-                            };
-                            ui.label(egui::RichText::new(line).monospace().size(11.0).color(col));
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("Subscriptions ({})", self.config.subscriptions.len()))
+                            .size(13.0)
+                            .strong()
+                            .color(pal.text_main),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Clear Servers").clicked() {
+                            self.disconnect();
+                            self.config.profiles.clear();
+                            self.config.selected_index = None;
+                            self.config.save();
+                        }
+                        if ui.small_button("Sort Ping").clicked() {
+                            self.config
+                                .profiles
+                                .sort_by_key(|p| p.ping_ms.unwrap_or(u32::MAX));
+                            if !self.config.profiles.is_empty() {
+                                self.config.selected_index = Some(0);
+                            }
+                            self.config.save();
                         }
                     });
+                });
+
+                if self.config.subscriptions.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("No subscriptions saved.")
+                            .size(12.0)
+                            .color(pal.text_muted),
+                    );
+                } else {
+                    let mut remove_url: Option<String> = None;
+                    for url in &self.config.subscriptions {
+                        ui.add_space(6.0);
+                        let info = self.config.sub_infos.iter().find(|s| &s.url == url);
+                        let title = info.map(|i| i.title.as_str()).unwrap_or("Subscription");
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(title).size(12.5).color(pal.text_main));
+                            if let Some(exp) = info.and_then(|i| format_expire(i.expire)) {
+                                ui.label(egui::RichText::new(exp).size(11.0).color(pal.amber));
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            egui::RichText::new("Remove").size(11.5).color(pal.red),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .clicked()
+                                {
+                                    remove_url = Some(url.clone());
+                                }
+                            });
+                        });
+                        if let Some(i) = info {
+                            let used = i.upload.saturating_add(i.download);
+                            if i.total > 0 {
+                                let frac = (used as f32 / i.total as f32).clamp(0.0, 1.0);
+                                draw_progress_bar(ui, frac, pal);
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} / {} ({:.0}%)",
+                                        format_bytes(used),
+                                        format_bytes(i.total),
+                                        frac * 100.0
+                                    ))
+                                    .size(11.0)
+                                    .color(pal.text_muted),
+                                );
+                            }
+                        }
+                    }
+
+                    if let Some(url) = remove_url {
+                        self.config.subscriptions.retain(|u| u != &url);
+                        self.config.sub_infos.retain(|s| s.url != url);
+                        self.config
+                            .profiles
+                            .retain(|p| p.sub_url.as_deref() != Some(url.as_str()));
+                        self.config.selected_index = None;
+                        self.config.save();
+                    }
+                }
             });
+
+            ui.add_space(10.0);
+
+            // 4. Core Logs Section
+            let logs = self.core.get_logs();
+            card_frame(pal).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Core Logs")
+                            .size(13.0)
+                            .strong()
+                            .color(pal.text_main),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Clear").clicked() {
+                            self.core.clear_logs();
+                        }
+                        if ui.small_button("Copy").clicked() {
+                            ctx.copy_text(logs.join("\n"));
+                            self.status_msg = "Logs copied.".into();
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+
+                egui::Frame::none()
+                    .fill(pal.bg_input)
+                    .stroke(egui::Stroke::new(1.0, pal.border))
+                    .rounding(egui::Rounding::same(6.0))
+                    .inner_margin(egui::Margin::same(8.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::ScrollArea::vertical()
+                            .id_salt("settings_logs")
+                            .max_height(150.0)
+                            .stick_to_bottom(true)
+                            .show(ui, |ui| {
+                                if logs.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new("No logs yet.")
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(pal.text_muted),
+                                    );
+                                }
+                                for line in logs {
+                                    let col = if line.contains("ERROR") || line.contains("FATAL") {
+                                        pal.red
+                                    } else if line.contains("WARN") {
+                                        pal.amber
+                                    } else {
+                                        pal.text_main
+                                    };
+                                    ui.label(
+                                        egui::RichText::new(line)
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(col),
+                                    );
+                                }
+                            });
+                    });
+            });
+        });
     }
 }
 
@@ -768,52 +853,55 @@ impl eframe::App for ProxyApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_background();
         let is_running = self.core.is_running();
-        if !is_running && self.connected_at.is_some() {
+        if self.was_running && !is_running {
+            self.was_running = false;
             self.connected_at = None;
+            self.status_msg = "Connection stopped — check Logs in Settings.".into();
         }
-        if is_running && self.view == View::Main {
+        if is_running && self.view == View::Home {
             ctx.request_repaint_after(Duration::from_secs(1));
-        } else if is_running && self.view == View::Logs {
-            ctx.request_repaint_after(Duration::from_millis(750));
+        } else if is_running && self.view == View::Settings {
+            ctx.request_repaint_after(Duration::from_millis(800));
         }
 
-        // Minimal Top Header Bar
+        let pal = palette_for(self.config.theme);
+
+        // Minimal Neutral Top Bar (Only Home & Settings)
         egui::TopBottomPanel::top("header")
             .frame(
                 egui::Frame::none()
-                    .fill(BG_SURFACE)
-                    .stroke(egui::Stroke::new(1.0, BORDER))
-                    .inner_margin(egui::Margin::symmetric(14.0, 10.0)),
+                    .fill(pal.bg_surface)
+                    .stroke(egui::Stroke::new(1.0, pal.border))
+                    .inner_margin(egui::Margin::symmetric(16.0, 10.0)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let dot_col = if is_running { GREEN } else { TEXT_MUTED };
+                    let dot_col = if is_running { pal.green } else { pal.text_muted };
                     let (rect, _) =
                         ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                     ui.painter().circle_filled(rect.center(), 4.0, dot_col);
                     ui.label(
                         egui::RichText::new("RustProxy")
-                            .size(14.5)
+                            .size(15.0)
                             .strong()
-                            .color(TEXT_MAIN),
+                            .color(pal.text_main),
                     );
-                    ui.label(egui::RichText::new("0.6.1").size(10.5).color(TEXT_MUTED));
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        for (v, lbl) in [
-                            (View::Logs, "Logs"),
-                            (View::Subs, "Subs"),
-                            (View::Main, "Home"),
-                        ] {
+                        for (v, lbl) in [(View::Settings, "Settings"), (View::Home, "Home")] {
                             let active = self.view == v;
                             let btn = egui::Button::new(
                                 egui::RichText::new(lbl)
-                                    .size(12.0)
-                                    .color(if active { TEXT_MAIN } else { TEXT_MUTED }),
+                                    .size(12.5)
+                                    .color(if active { pal.text_main } else { pal.text_muted }),
                             )
-                            .fill(if active { BG_HOVER } else { egui::Color32::TRANSPARENT })
+                            .fill(if active {
+                                pal.bg_hover
+                            } else {
+                                egui::Color32::TRANSPARENT
+                            })
                             .stroke(egui::Stroke::NONE)
-                            .rounding(egui::Rounding::same(5.0));
+                            .rounding(egui::Rounding::same(6.0));
 
                             if ui.add(btn).clicked() {
                                 self.view = v;
@@ -823,22 +911,31 @@ impl eframe::App for ProxyApp {
                 });
             });
 
+        // Centered Responsive Content Container (Never Stretches Awkwardly When Maximized)
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
-                    .fill(BG_MAIN)
-                    .inner_margin(egui::Margin::same(14.0)),
+                    .fill(pal.bg_main)
+                    .inner_margin(egui::Margin::same(16.0)),
             )
-            .show(ctx, |ui| match self.view {
-                View::Main => self.ui_main(ui, ctx, is_running),
-                View::Subs => self.ui_subs(ui, ctx),
-                View::Logs => self.ui_logs(ui, ctx),
+            .show(ctx, |ui| {
+                let max_w = 560.0_f32.min(ui.available_width());
+                let side_pad = ((ui.available_width() - max_w) * 0.5).max(0.0);
+
+                egui::Frame::none()
+                    .inner_margin(egui::Margin::symmetric(side_pad, 0.0))
+                    .show(ui, |ui| match self.view {
+                        View::Home => self.ui_home(ui, ctx, pal, is_running),
+                        View::Settings => self.ui_settings(ui, ctx, pal, is_running),
+                    });
             });
     }
 }
 
 fn load_system_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
+
+    // Clean native Windows UI font + Persian fallback
     if let Ok(bytes) = std::fs::read("C:\\Windows\\Fonts\\segoeui.ttf") {
         fonts
             .font_data
@@ -848,6 +945,16 @@ fn load_system_fonts(ctx: &egui::Context) {
             .entry(egui::FontFamily::Proportional)
             .or_default()
             .insert(0, "segoe_ui".to_owned());
+    }
+    if let Ok(bytes) = std::fs::read("C:\\Windows\\Fonts\\tahoma.ttf") {
+        fonts
+            .font_data
+            .insert("tahoma".to_owned(), egui::FontData::from_owned(bytes));
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .push("tahoma".to_owned());
     }
     if let Ok(bytes) = std::fs::read("C:\\Windows\\Fonts\\consola.ttf") {
         fonts
@@ -859,82 +966,108 @@ fn load_system_fonts(ctx: &egui::Context) {
             .or_default()
             .insert(0, "consolas".to_owned());
     }
+
     ctx.set_fonts(fonts);
 }
 
-fn apply_minimal_theme(ctx: &egui::Context) {
+fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
+    let pal = palette_for(mode);
     let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = egui::vec2(6.0, 6.0);
-    style.spacing.button_padding = egui::vec2(9.0, 4.0);
+    style.spacing.item_spacing = egui::vec2(7.0, 7.0);
+    style.spacing.button_padding = egui::vec2(10.0, 5.0);
 
-    let mut v = egui::Visuals::dark();
-    v.window_fill = BG_MAIN;
-    v.panel_fill = BG_MAIN;
-    v.extreme_bg_color = BG_INPUT;
-    v.faint_bg_color = BG_SURFACE;
+    style
+        .text_styles
+        .insert(egui::TextStyle::Heading, egui::FontId::proportional(16.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Body, egui::FontId::proportional(13.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Button, egui::FontId::proportional(12.5));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Small, egui::FontId::proportional(11.5));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Monospace, egui::FontId::monospace(11.5));
+
+    let mut v = if pal.is_dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+
+    v.window_fill = pal.bg_main;
+    v.panel_fill = pal.bg_main;
+    v.extreme_bg_color = pal.bg_input;
+    v.faint_bg_color = pal.bg_surface;
     v.window_rounding = egui::Rounding::same(8.0);
 
-    v.widgets.noninteractive.bg_fill = BG_SURFACE;
-    v.widgets.noninteractive.weak_bg_fill = BG_SURFACE;
-    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, BORDER);
-    v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, TEXT_MAIN);
+    v.widgets.noninteractive.bg_fill = pal.bg_surface;
+    v.widgets.noninteractive.weak_bg_fill = pal.bg_surface;
+    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, pal.border);
+    v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, pal.text_main);
     v.widgets.noninteractive.rounding = egui::Rounding::same(6.0);
 
-    v.widgets.inactive.bg_fill = BG_SURFACE;
-    v.widgets.inactive.weak_bg_fill = BG_SURFACE;
-    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, BORDER);
-    v.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, TEXT_MAIN);
+    v.widgets.inactive.bg_fill = pal.bg_surface;
+    v.widgets.inactive.weak_bg_fill = pal.bg_surface;
+    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, pal.border);
+    v.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, pal.text_main);
     v.widgets.inactive.rounding = egui::Rounding::same(6.0);
 
-    v.widgets.hovered.bg_fill = BG_HOVER;
-    v.widgets.hovered.weak_bg_fill = BG_HOVER;
-    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT);
-    v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+    v.widgets.hovered.bg_fill = pal.bg_hover;
+    v.widgets.hovered.weak_bg_fill = pal.bg_hover;
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, pal.text_muted);
+    v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, pal.text_main);
     v.widgets.hovered.rounding = egui::Rounding::same(6.0);
 
-    v.widgets.active.bg_fill = BG_HOVER;
-    v.widgets.active.weak_bg_fill = BG_HOVER;
-    v.widgets.active.bg_stroke = egui::Stroke::new(1.0, ACCENT);
-    v.widgets.active.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+    v.widgets.active.bg_fill = pal.bg_hover;
+    v.widgets.active.weak_bg_fill = pal.bg_hover;
+    v.widgets.active.bg_stroke = egui::Stroke::new(1.0, pal.accent);
+    v.widgets.active.fg_stroke = egui::Stroke::new(1.0, pal.text_main);
     v.widgets.active.rounding = egui::Rounding::same(6.0);
+
+    v.selection.bg_fill = egui::Color32::from_rgba_unmultiplied(128, 128, 140, 60);
+    v.selection.stroke = egui::Stroke::new(1.0, pal.accent);
 
     style.visuals = v;
     ctx.set_style(style);
 }
 
-fn card_frame() -> egui::Frame {
+fn card_frame(pal: Palette) -> egui::Frame {
     egui::Frame::none()
-        .fill(BG_SURFACE)
-        .stroke(egui::Stroke::new(1.0, BORDER))
+        .fill(pal.bg_surface)
+        .stroke(egui::Stroke::new(1.0, pal.border))
         .rounding(egui::Rounding::same(8.0))
         .inner_margin(egui::Margin::same(12.0))
 }
 
-fn draw_progress_bar(ui: &mut egui::Ui, fraction: f32) {
-    let desired = egui::vec2(ui.available_width(), 6.0);
+fn draw_progress_bar(ui: &mut egui::Ui, fraction: f32, pal: Palette) {
+    let desired = egui::vec2(ui.available_width(), 5.0);
     let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let painter = ui.painter();
     let r = egui::Rounding::same(3.0);
-    painter.rect_filled(rect, r, BG_INPUT);
-    let fill_w = (rect.width() * fraction).max(6.0);
+    painter.rect_filled(rect, r, pal.bg_input);
+    let fill_w = (rect.width() * fraction).max(5.0);
     let fill_rect = egui::Rect::from_min_size(rect.min, egui::vec2(fill_w, rect.height()));
     let col = if fraction > 0.85 {
-        RED
+        pal.red
     } else if fraction > 0.65 {
-        AMBER
+        pal.amber
     } else {
-        ACCENT
+        pal.accent
     };
     painter.rect_filled(fill_rect, r, col);
 }
 
-fn ping_color(ms: u32) -> egui::Color32 {
+fn ping_color(ms: u32, pal: Palette) -> egui::Color32 {
     if ms < 200 {
-        GREEN
+        pal.green
     } else if ms < 550 {
-        AMBER
+        pal.amber
     } else {
-        RED
+        pal.red
     }
 }
 
@@ -975,12 +1108,12 @@ fn generate_app_icon() -> egui::IconData {
             let dist = ((x as f32 - c).powi(2) + (y as f32 - c).powi(2)).sqrt();
             let idx = (y * size + x) * 4;
             if dist <= 15.0 {
-                let (r, g, b, a) = if (dist - 11.5).abs() <= 2.0 {
-                    (59, 130, 246, 255)
+                let (r, g, b, a) = if (dist - 11.5).abs() <= 1.8 {
+                    (240, 240, 244, 255)
                 } else if dist <= 4.5 {
-                    (16, 185, 129, 255)
+                    (22, 185, 129, 255)
                 } else {
-                    (23, 26, 34, 255)
+                    (15, 15, 18, 255)
                 };
                 rgba[idx] = r;
                 rgba[idx + 1] = g;
@@ -1014,8 +1147,8 @@ fn tcp_ping(host: &str, port: u16) -> Option<u32> {
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([470.0, 560.0])
-            .with_min_inner_size([420.0, 460.0])
+            .with_inner_size([460.0, 560.0])
+            .with_min_inner_size([400.0, 440.0])
             .with_icon(generate_app_icon()),
         hardware_acceleration: eframe::HardwareAcceleration::Preferred,
         vsync: true,

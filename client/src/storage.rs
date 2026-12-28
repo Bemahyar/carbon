@@ -50,6 +50,14 @@ pub enum ProxyMode {
     LocalOnly,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum ThemeMode {
+    #[default]
+    PitchBlack,
+    Dark,
+    Light,
+}
+
 fn default_port() -> u16 {
     10808
 }
@@ -70,6 +78,8 @@ pub struct AppConfig {
     pub local_port: u16,
     #[serde(default)]
     pub bypass_iran: bool,
+    #[serde(default)]
+    pub theme: ThemeMode,
 }
 
 impl Default for AppConfig {
@@ -82,6 +92,7 @@ impl Default for AppConfig {
             proxy_mode: ProxyMode::SystemProxy,
             local_port: 10808,
             bypass_iran: true,
+            theme: ThemeMode::PitchBlack,
         }
     }
 }
