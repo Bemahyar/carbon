@@ -8,10 +8,19 @@ const base = {
   viewBox: '0 0 24 24',
   fill: 'none',
   stroke: 'currentColor',
-  strokeWidth: 1.8,
+  strokeWidth: 1.9,
   strokeLinecap: 'round' as const,
   strokeLinejoin: 'round' as const,
   'aria-hidden': true as const,
+}
+
+export function PowerIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M12 2v10" />
+      <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+    </svg>
+  )
 }
 
 export function HomeIcon({ className }: IconProps) {
@@ -30,14 +39,6 @@ export function SlidersIcon({ className }: IconProps) {
       <circle cx="9" cy="6" r="2" fill="currentColor" />
       <circle cx="15" cy="12" r="2" fill="currentColor" />
       <circle cx="10" cy="18" r="2" fill="currentColor" />
-    </svg>
-  )
-}
-
-export function PlayIcon({ className }: IconProps) {
-  return (
-    <svg {...base} className={className}>
-      <polygon points="7 4 20 12 7 20 7 4" fill="currentColor" stroke="none" />
     </svg>
   )
 }
@@ -98,6 +99,16 @@ export function DeleteIcon({ className }: IconProps) {
     <svg {...base} className={className}>
       <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
       <path d="M6 6l1 14a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-14" />
+    </svg>
+  )
+}
+
+export function AlertIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className}>
+      <circle cx="12" cy="12" r="9.5" />
+      <path d="M12 7.5v5.5" />
+      <circle cx="12" cy="16.5" r="0.8" fill="currentColor" />
     </svg>
   )
 }

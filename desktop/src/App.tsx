@@ -1,16 +1,4 @@
 import { invoke } from '@tauri-apps/api/core'
-import {
-  ArrowDownIcon,
-  CancelIcon,
-  CopyIcon,
-  DeleteIcon,
-  HomeIcon,
-  LinkIcon,
-  PlayIcon,
-  RefreshIcon,
-  SlidersIcon,
-  ZapIcon,
-} from '@/Icons'
 import { useCallback, useEffect, useState } from 'react'
 
 import {
@@ -22,8 +10,22 @@ import {
 } from '@/components/liquid-glass'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
 import { GlassInput } from '@/components/liquid-glass/glass-input'
+import { GlassSurfaceProvider } from '@/components/liquid-glass/glass-surface'
 import { GlassToaster, toast } from '@/components/liquid-glass/glass-toast'
 import { FlagIcon } from '@/FlagIcon'
+import {
+  AlertIcon,
+  ArrowDownIcon,
+  CancelIcon,
+  CopyIcon,
+  DeleteIcon,
+  HomeIcon,
+  LinkIcon,
+  PowerIcon,
+  RefreshIcon,
+  SlidersIcon,
+  ZapIcon,
+} from '@/Icons'
 
 type ProxyMode = 'SystemProxy' | 'Tun' | 'LocalOnly'
 type ThemeMode = 'PitchBlack' | 'Dark' | 'Light'
@@ -59,6 +61,7 @@ interface AppConfig {
   proxy_mode: ProxyMode
   local_port: number
   bypass_iran: boolean
+  bypass_rules: string[]
   theme: ThemeMode
 }
 
@@ -67,6 +70,9 @@ interface BackendState {
   running: boolean
   status: string
   connected_secs: number | null
+  real_ping_ms: number | null
+  last_error: string | null
+  error_hint: string | null
   logs: string[]
 }
 
@@ -79,11 +85,15 @@ const DEFAULT_STATE: BackendState = {
     proxy_mode: 'SystemProxy',
     local_port: 10808,
     bypass_iran: true,
+    bypass_rules: [],
     theme: 'PitchBlack',
   },
   running: false,
   status: 'Ready',
   connected_secs: null,
+  real_ping_ms: null,
+  last_error: null,
+  error_hint: null,
   logs: [],
 }
 
@@ -123,6 +133,8 @@ export default function App() {
   const [state, setState] = useState<BackendState>(DEFAULT_STATE)
   const [view, setView] = useState<'home' | 'settings'>('home')
   const [importText, setImportText] = useState('')
+  const [bypassInput, setBypassInput] = useState('')
+  const [connecting, setConnecting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [pinging, setPinging] = useState(false)
 
@@ -131,7 +143,7 @@ export default function App() {
       const next = await invoke<BackendState>('get_state')
       setState(next)
     } catch {
-      // ignore initial boot poll errors
+      // ignore boot errors
     }
   }, [])
 
@@ -139,7 +151,6 @@ export default function App() {
     void syncState()
   }, [syncState])
 
-  // Tick only while connected (0% CPU when disconnected)
   useEffect(() => {
     if (!state.running) return
     const id = window.setInterval(() => {
@@ -148,14 +159,22 @@ export default function App() {
     return () => window.clearInterval(id)
   }, [state.running, syncState])
 
-  // Apply Tailwind dark class for PitchBlack / Dark / Light themes
   const theme = state.config.theme
   const isDark = theme !== 'Light'
+
   useEffect(() => {
     const root = document.documentElement
     if (isDark) root.classList.add('dark')
     else root.classList.remove('dark')
   }, [isDark])
+
+  // Refresh WebGL2 liquid glass backdrop snapshot after layout/theme/error transitions
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      window.dispatchEvent(new Event('resize'))
+    }, 80)
+    return () => window.clearTimeout(t)
+  }, [theme, view, state.last_error, state.running])
 
   const selected =
     state.config.selected_index !== null
@@ -164,12 +183,13 @@ export default function App() {
 
   const modeLabel =
     state.config.proxy_mode === 'SystemProxy'
-      ? 'System'
+      ? 'System Proxy'
       : state.config.proxy_mode === 'Tun'
-        ? 'TUN'
-        : 'Local'
+        ? 'TUN Mode'
+        : 'Local Proxy'
 
   const handleConnectToggle = async () => {
+    if (connecting) return
     if (state.running) {
       try {
         const next = await invoke<BackendState>('disconnect')
@@ -184,21 +204,23 @@ export default function App() {
       toast.warning('Select a server first')
       return
     }
-    setBusy(true)
+    setConnecting(true)
     try {
       const next = await invoke<BackendState>('connect', { index: state.config.selected_index })
       setState(next)
       if (next.running) {
         toast.success('Connected', {
-          description: selected ? cleanName(selected.name) : undefined,
+          description: next.real_ping_ms ? `${next.real_ping_ms} ms` : undefined,
         })
       } else {
-        toast.error('Core exited', { description: 'Check Core Logs in Settings.' })
+        toast.error('Connection failed', {
+          description: next.last_error?.slice(0, 90) || 'Check error details below.',
+        })
       }
     } catch (err) {
-      toast.error('Connection failed', { description: String(err) })
+      toast.error('Connection error', { description: String(err) })
     } finally {
-      setBusy(false)
+      setConnecting(false)
     }
   }
 
@@ -259,18 +281,21 @@ export default function App() {
   }
 
   const handleDoubleClickServer = async (index: number) => {
-    setBusy(true)
+    if (connecting) return
+    setConnecting(true)
     try {
       const next = await invoke<BackendState>('connect', { index })
       setState(next)
       if (next.running) {
         const p = next.config.profiles[index]
         toast.success('Connected', { description: p ? cleanName(p.name) : undefined })
+      } else if (next.last_error) {
+        toast.error('Connection failed')
       }
     } catch (err) {
-      toast.error('Connection failed', { description: String(err) })
+      toast.error(String(err))
     } finally {
-      setBusy(false)
+      setConnecting(false)
     }
   }
 
@@ -314,6 +339,40 @@ export default function App() {
     }
   }
 
+  const handleAddBypassRule = async (e?: React.FormEvent) => {
+    e?.preventDefault()
+    const raw = bypassInput.trim()
+    if (!raw) return
+    try {
+      const next = await invoke<BackendState>('add_bypass_rule', { rule: raw })
+      setState(next)
+      setBypassInput('')
+      toast.success('Direct rule added')
+    } catch (err) {
+      toast.error(String(err))
+    }
+  }
+
+  const handleRemoveBypassRule = async (rule: string) => {
+    try {
+      const next = await invoke<BackendState>('remove_bypass_rule', { rule })
+      setState(next)
+    } catch (err) {
+      toast.error(String(err))
+    }
+  }
+
+  const handleDismissError = async () => {
+    const next = await invoke<BackendState>('clear_error')
+    setState(next)
+  }
+
+  const handleCopyError = async () => {
+    if (!state.last_error) return
+    await navigator.clipboard.writeText(state.last_error)
+    toast.success('Error copied')
+  }
+
   const handleCopyLogs = async () => {
     await navigator.clipboard.writeText(state.logs.join('\n'))
     toast.success('Logs copied')
@@ -324,288 +383,422 @@ export default function App() {
     setState(next)
   }
 
-  // Neutral theme classes: Black / Dark / Light
   const bgPage =
     theme === 'PitchBlack'
       ? 'bg-[#070709] text-neutral-100'
       : theme === 'Dark'
         ? 'bg-[#16171b] text-neutral-100'
-        : 'bg-[#f5f6f8] text-neutral-900'
+        : 'bg-[#f4f5f7] text-neutral-900'
 
   const panelCls =
     theme === 'PitchBlack'
-      ? 'bg-[#111114] border-white/[0.08]'
+      ? 'bg-[#111115] border-white/[0.08]'
       : theme === 'Dark'
-        ? 'bg-[#1f2128] border-white/[0.09]'
+        ? 'bg-[#1e2027] border-white/[0.09]'
         : 'bg-white border-black/[0.08]'
 
   const subtleBorder = isDark ? 'border-white/[0.08]' : 'border-black/[0.08]'
   const mutedText = isDark ? 'text-neutral-400' : 'text-neutral-500'
 
-  return (
-    <div className={`relative isolate grid h-dvh grid-rows-[auto_minmax(0,1fr)] overflow-hidden transition-colors duration-200 ${bgPage}`}>
-      {/* Subtle neutral grid behind top controls so clear glass refracts crisply */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute top-28 left-1/2 -z-10 grid -translate-x-1/2 -translate-y-1/2 grid-cols-[repeat(13,44px)]"
-      >
-        {Array.from({ length: COLS * ROWS }, (_, i) => (
-          <span
-            key={i}
-            className="relative size-11"
-            style={{ opacity: fade(i % COLS, Math.floor(i / COLS)) * 0.65 }}
-          >
-            <span className="absolute inset-x-0 top-0 h-px bg-black/[0.07] dark:bg-white/[0.07]" />
-            <span className="absolute inset-y-0 left-0 w-px bg-black/[0.07] dark:bg-white/[0.07]" />
-          </span>
-        ))}
-      </div>
+  const connectBtnClass = connecting
+    ? 'w-full whitespace-nowrap bg-amber-500 text-neutral-950'
+    : state.running
+      ? 'w-full whitespace-nowrap bg-rose-600 text-white'
+      : 'w-full whitespace-nowrap bg-emerald-600 text-white'
 
-      {/* Top Navigation Bar (40px row) */}
-      <header className={`flex h-15 shrink-0 items-center justify-between gap-2 border-b px-4 sm:px-5 ${subtleBorder}`}>
-        <div className="flex items-center gap-2.5">
-          <span
-            className={`size-2.5 rounded-full transition-colors ${
-              state.running ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)]' : 'bg-neutral-500/60'
-            }`}
-          />
-          <span className="text-sm font-semibold tracking-tight">RustProxy</span>
-          <span className={`text-xs ${mutedText}`}>0.9.5</span>
+  const connectBtnText = connecting
+    ? 'Connecting & Testing...'
+    : state.running
+      ? 'Disconnect'
+      : 'Connect'
+
+  return (
+    <GlassSurfaceProvider surface="hybrid">
+      <div
+        className={`relative isolate grid h-dvh grid-rows-[auto_minmax(0,1fr)] overflow-hidden transition-colors duration-200 ${bgPage}`}
+      >
+        {/* Subtle neutral grid behind header & controls for crisp glass refraction */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute top-24 left-1/2 -z-10 grid -translate-x-1/2 -translate-y-1/2 grid-cols-[repeat(13,44px)]"
+        >
+          {Array.from({ length: COLS * ROWS }, (_, i) => (
+            <span
+              key={i}
+              className="relative size-11"
+              style={{ opacity: fade(i % COLS, Math.floor(i / COLS)) * 0.55 }}
+            >
+              <span className="absolute inset-x-0 top-0 h-px bg-black/[0.07] dark:bg-white/[0.07]" />
+              <span className="absolute inset-y-0 left-0 w-px bg-black/[0.07] dark:bg-white/[0.07]" />
+            </span>
+          ))}
         </div>
 
-        <GlassTabs
-          aria-label="Navigation"
-          size="sm"
-          value={view}
-          onValueChange={(v) => setView(v as 'home' | 'settings')}
-          options={[
-            { value: 'home', label: 'Home', icon: <HomeIcon /> },
-            { value: 'settings', label: 'Settings', icon: <SlidersIcon /> },
-          ]}
-        />
-      </header>
+        {/* Responsive Top Navigation Bar */}
+        <header
+          className={`flex h-15 shrink-0 items-center justify-between gap-3 border-b px-4 sm:px-5 ${subtleBorder}`}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              className={`size-2.5 shrink-0 rounded-full transition-colors ${
+                connecting
+                  ? 'animate-pulse bg-amber-400'
+                  : state.running
+                    ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)]'
+                    : state.last_error
+                      ? 'bg-rose-500'
+                      : 'bg-neutral-500/60'
+              }`}
+            />
+            <span className="truncate text-sm font-semibold tracking-tight">RustProxy</span>
+            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.6</span>
+          </div>
 
-      {/* Centered Responsive Content */}
-      <main className="min-h-0 overflow-hidden px-4 py-4">
-        <div className="mx-auto flex h-full w-full max-w-[600px] flex-col gap-3">
+          <div className="shrink-0">
+            <GlassTabs
+              aria-label="Navigation"
+              size="sm"
+              value={view}
+              onValueChange={(v) => setView(v as 'home' | 'settings')}
+              options={[
+                { value: 'home', label: 'Home', icon: <HomeIcon /> },
+                { value: 'settings', label: 'Settings', icon: <SlidersIcon /> },
+              ]}
+            />
+          </div>
+        </header>
+
+        {/* Main Content Area (1-col compact -> 2-col wide desktop) */}
+        <main className="min-h-0 overflow-hidden px-4 py-4 sm:px-5">
           {view === 'home' ? (
-            <>
-              {/* 1. Connection Panel */}
-              <section className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 ${panelCls}`}>
-                <div className="flex min-w-0 flex-1 items-center gap-3">
-                  {selected ? (
-                    <>
-                      <FlagIcon code={selected.country} className="h-5 w-7" />
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold">{cleanName(selected.name)}</p>
-                        <p className={`truncate text-xs tabular-nums ${mutedText}`}>
-                          {modeLabel} · {selected.protocol}
-                          {state.running && state.connected_secs !== null
-                            ? ` · ${formatUptime(state.connected_secs)}`
-                            : ''}
-                          {selected.ping_ms !== null ? ` · ${selected.ping_ms} ms` : ''}
-                        </p>
-                      </div>
-                    </>
-                  ) : (
-                    <div>
-                      <p className="text-sm font-semibold">No server selected</p>
-                      <p className={`text-xs ${mutedText}`}>Paste a config or subscription link below</p>
+            <div className="mx-auto grid h-full w-full max-w-[600px] min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-3 lg:max-w-[960px] lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-4">
+              {/* Left Column (or Top Section on narrow window): Connect Card + Error Box + Import */}
+              <div className="flex min-h-0 flex-col gap-3 lg:overflow-y-auto lg:pr-1">
+                {/* Dedicated Connection Control Card */}
+                <section className={`flex flex-col gap-3.5 rounded-2xl border p-4 ${panelCls}`}>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      {selected ? (
+                        <>
+                          <FlagIcon code={selected.country} className="h-5 w-7" />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold">
+                              {cleanName(selected.name)}
+                            </p>
+                            <p className={`truncate text-xs tabular-nums ${mutedText}`}>
+                              {modeLabel} · {selected.protocol}
+                              {selected.security && selected.security !== 'NONE'
+                                ? ` · ${selected.security}`
+                                : ''}
+                            </p>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold">No server selected</p>
+                          <p className={`text-xs ${mutedText}`}>
+                            Paste a config or subscription link below
+                          </p>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
 
-                <GlassButton
-                  size="md"
-                  material="tinted"
-                  disabled={busy}
-                  onClick={handleConnectToggle}
-                  icon={state.running ? <CancelIcon /> : <PlayIcon />}
-                  iconPosition="start"
-                  className={
-                    state.running
-                      ? 'shrink-0 bg-rose-600 text-white'
-                      : 'shrink-0 bg-emerald-600 text-white'
-                  }
-                >
-                  {state.running ? 'Disconnect' : 'Connect'}
-                </GlassButton>
-              </section>
+                    {state.running && state.connected_secs !== null && (
+                      <div className="shrink-0 text-right">
+                        <p className="font-mono text-xs font-semibold text-emerald-500 tabular-nums">
+                          {formatUptime(state.connected_secs)}
+                        </p>
+                        {state.real_ping_ms !== null && (
+                          <p className={`font-mono text-[11px] tabular-nums ${mutedText}`}>
+                            {state.real_ping_ms} ms
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
 
-              {/* 2. Import Row (48px row: GlassInput lg + GlassButton lg) */}
-              <form onSubmit={handleImport} className="flex w-full items-center gap-2">
-                <div className="min-w-0 flex-1">
-                  <GlassInput
-                    size="md"
-                    aria-label="Config or subscription link"
-                    placeholder="Paste vless, vmess, trojan, ss, or Sub URL..."
-                    value={importText}
-                    onValueChange={(val) => setImportText(val)}
-                    start={<LinkIcon />}
-                    className="w-full"
-                  />
-                </div>
-                <GlassButton
-                  type="submit"
-                  size="md"
-                  material="tinted"
-                  disabled={busy || !importText.trim()}
-                  className="shrink-0 bg-neutral-900 text-white dark:bg-white dark:text-neutral-950"
-                >
-                  Import
-                </GlassButton>
-              </form>
-
-              {/* 3. Server List Header + GlassButtonGroup */}
-              <div className="flex items-center justify-between pt-1">
-                <span className={`text-xs font-medium ${mutedText}`}>
-                  Servers ({state.config.profiles.length})
-                </span>
-
-                <GlassButtonGroup aria-label="Server actions" size="sm">
-                  <GlassButtonGroupItem
-                    reveal="Ping"
-                    disabled={pinging || state.config.profiles.length === 0}
-                    onClick={handlePingAll}
-                  >
-                    <ZapIcon />
-                  </GlassButtonGroupItem>
-                  {state.config.subscriptions.length > 0 && (
-                    <GlassButtonGroupItem
-                      reveal="Update"
-                      disabled={busy}
-                      onClick={handleUpdateSubs}
+                  {/* Dedicated Prominent Connect / Disconnect Button */}
+                  <div className="pt-0.5">
+                    <GlassButton
+                      size="lg"
+                      material="tinted"
+                      pull={false}
+                      disabled={connecting || (!state.running && !selected)}
+                      onClick={handleConnectToggle}
+                      icon={<PowerIcon />}
+                      iconPosition="start"
+                      className={connectBtnClass}
                     >
-                      <RefreshIcon />
-                    </GlassButtonGroupItem>
-                  )}
-                  <GlassButtonGroupSeparator />
-                  <GlassButtonGroupItem
-                    reveal="Sort"
-                    disabled={state.config.profiles.length < 2}
-                    onClick={handleSortPing}
+                      {connectBtnText}
+                    </GlassButton>
+                  </div>
+                </section>
+
+                {/* Visible Error Diagnostics Box (Appears immediately whenever connection fails) */}
+                {state.last_error && (
+                  <section
+                    role="alert"
+                    className={`flex flex-col gap-2 rounded-2xl border border-rose-500/35 p-3.5 ${
+                      isDark ? 'bg-rose-950/30' : 'bg-rose-50'
+                    }`}
                   >
-                    <ArrowDownIcon />
-                  </GlassButtonGroupItem>
-                </GlassButtonGroup>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 text-rose-500">
+                        <AlertIcon className="size-4 shrink-0" />
+                        <span className="text-xs font-semibold">Connection Error</span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Dismiss error"
+                        onClick={() => void handleDismissError()}
+                        className="cursor-pointer rounded p-0.5 text-rose-400 hover:text-rose-500"
+                      >
+                        <CancelIcon className="size-3.5" />
+                      </button>
+                    </div>
+
+                    {state.error_hint && (
+                      <p
+                        dir="rtl"
+                        className={`text-right text-xs leading-relaxed ${
+                          isDark ? 'text-rose-100' : 'text-rose-900'
+                        }`}
+                      >
+                        {state.error_hint}
+                      </p>
+                    )}
+
+                    <div
+                      className={`max-h-20 overflow-y-auto rounded-lg border border-rose-500/20 px-2.5 py-2 font-mono text-[11px] break-all select-text ${
+                        isDark ? 'bg-black/40 text-rose-300' : 'bg-white/80 text-rose-700'
+                      }`}
+                    >
+                      {state.last_error}
+                    </div>
+
+                    <div className="flex items-center justify-end gap-3 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyError()}
+                        className="cursor-pointer text-[11px] font-medium text-rose-400 hover:underline"
+                      >
+                        Copy Error
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setView('settings')}
+                        className="cursor-pointer text-[11px] font-medium text-rose-400 hover:underline"
+                      >
+                        Open Core Logs
+                      </button>
+                    </div>
+                  </section>
+                )}
+
+                {/* Import Row (Uniform 40px md height, gap-2.5 so glass controls never melt) */}
+                <form onSubmit={handleImport} className="flex w-full items-center gap-2.5 p-0.5">
+                  <div className="min-w-0 flex-1">
+                    <GlassInput
+                      size="md"
+                      aria-label="Config or subscription link"
+                      placeholder="Paste vless, vmess, trojan, ss, or Sub URL..."
+                      value={importText}
+                      onValueChange={(val) => setImportText(val)}
+                      start={<LinkIcon />}
+                      className="w-full"
+                    />
+                  </div>
+                  <GlassButton
+                    type="submit"
+                    size="md"
+                    material="tinted"
+                    pull={false}
+                    disabled={busy || !importText.trim()}
+                    className="shrink-0 whitespace-nowrap bg-neutral-900 text-white dark:bg-white dark:text-neutral-950"
+                  >
+                    Import
+                  </GlassButton>
+                </form>
+
+                {/* Compact Footer inside Left Column on Wide Screens */}
+                <div
+                  className={`hidden items-center justify-between px-1 text-xs lg:mt-auto lg:flex ${mutedText}`}
+                >
+                  <span className="truncate">{state.status}</span>
+                  <span className="shrink-0 font-mono tabular-nums">
+                    127.0.0.1:{state.config.local_port}
+                  </span>
+                </div>
               </div>
 
-              {/* 4. Scrollable Neutral Server List */}
-              <section className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border ${panelCls}`}>
-                <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-                  {state.config.profiles.length === 0 ? (
-                    <div className={`flex h-full items-center justify-center text-xs ${mutedText}`}>
-                      No servers yet. Paste a link above and press Import.
-                    </div>
-                  ) : (
-                    <ul className="flex flex-col gap-1">
-                      {state.config.profiles.map((p, idx) => {
-                        const isSel = state.config.selected_index === idx
-                        const pingColor =
-                          p.ping_ms === null
-                            ? ''
-                            : p.ping_ms < 200
-                              ? 'text-emerald-500'
-                              : p.ping_ms < 550
-                                ? 'text-amber-500'
-                                : 'text-rose-500'
-                        return (
-                          <li
-                            key={`${p.uri}-${idx}`}
-                            onClick={() => void handleSelectServer(idx)}
-                            onDoubleClick={() => void handleDoubleClickServer(idx)}
-                            className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2.5 transition-colors ${
-                              isSel
-                                ? isDark
-                                  ? 'bg-white/[0.09] ring-1 ring-white/[0.12]'
-                                  : 'bg-black/[0.06] ring-1 ring-black/[0.08]'
-                                : isDark
-                                  ? 'hover:bg-white/[0.04]'
-                                  : 'hover:bg-black/[0.03]'
-                            }`}
-                          >
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              <FlagIcon code={p.country} />
-                              <span className="truncate text-[13px] font-medium">
-                                {cleanName(p.name)}
-                              </span>
-                            </div>
+              {/* Right Column (or Bottom Section on narrow window): Servers List */}
+              <div className="flex min-h-0 flex-col gap-2.5">
+                <div className="flex shrink-0 items-center justify-between gap-2 px-0.5">
+                  <span className={`text-xs font-medium ${mutedText}`}>
+                    Servers ({state.config.profiles.length})
+                  </span>
 
-                            <div className="flex shrink-0 items-center gap-2.5">
-                              {p.ping_ms !== null && (
-                                <span className={`font-mono text-xs tabular-nums ${pingColor}`}>
-                                  {p.ping_ms} ms
-                                </span>
-                              )}
-                              <span className={`text-[11px] ${mutedText}`}>{p.protocol}</span>
-                              <button
-                                type="button"
-                                aria-label="Remove server"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  void handleDeleteServer(idx)
-                                }}
-                                className={`cursor-pointer rounded p-0.5 opacity-0 transition-opacity group-hover:opacity-70 hover:!opacity-100 ${mutedText}`}
-                              >
-                                <CancelIcon className="size-3.5" />
-                              </button>
-                            </div>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  )}
+                  <GlassButtonGroup aria-label="Server actions" size="sm">
+                    <GlassButtonGroupItem
+                      reveal="Ping"
+                      disabled={pinging || state.config.profiles.length === 0}
+                      onClick={handlePingAll}
+                    >
+                      <ZapIcon />
+                    </GlassButtonGroupItem>
+                    {state.config.subscriptions.length > 0 && (
+                      <GlassButtonGroupItem
+                        reveal="Update"
+                        disabled={busy}
+                        onClick={handleUpdateSubs}
+                      >
+                        <RefreshIcon />
+                      </GlassButtonGroupItem>
+                    )}
+                    <GlassButtonGroupSeparator />
+                    <GlassButtonGroupItem
+                      reveal="Sort"
+                      disabled={state.config.profiles.length < 2}
+                      onClick={handleSortPing}
+                    >
+                      <ArrowDownIcon />
+                    </GlassButtonGroupItem>
+                  </GlassButtonGroup>
                 </div>
-              </section>
 
-              <footer className={`flex items-center justify-between px-1 text-xs ${mutedText}`}>
-                <span className="truncate">{state.status}</span>
-                <span className="shrink-0 tabular-nums">127.0.0.1:{state.config.local_port}</span>
-              </footer>
-            </>
+                <section
+                  className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border ${panelCls}`}
+                >
+                  <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+                    {state.config.profiles.length === 0 ? (
+                      <div
+                        className={`flex h-full min-h-32 items-center justify-center px-4 text-center text-xs ${mutedText}`}
+                      >
+                        No servers yet. Paste a config or subscription link and press Import.
+                      </div>
+                    ) : (
+                      <ul className="flex flex-col gap-1">
+                        {state.config.profiles.map((p, idx) => {
+                          const isSel = state.config.selected_index === idx
+                          const pingColor =
+                            p.ping_ms === null
+                              ? ''
+                              : p.ping_ms < 200
+                                ? 'text-emerald-500'
+                                : p.ping_ms < 550
+                                  ? 'text-amber-500'
+                                  : 'text-rose-500'
+                          return (
+                            <li
+                              key={`${p.uri}-${idx}`}
+                              onClick={() => void handleSelectServer(idx)}
+                              onDoubleClick={() => void handleDoubleClickServer(idx)}
+                              className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2.5 transition-colors ${
+                                isSel
+                                  ? isDark
+                                    ? 'bg-white/[0.09] ring-1 ring-white/[0.14]'
+                                    : 'bg-black/[0.06] ring-1 ring-black/[0.1]'
+                                  : isDark
+                                    ? 'hover:bg-white/[0.04]'
+                                    : 'hover:bg-black/[0.03]'
+                              }`}
+                            >
+                              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                <FlagIcon code={p.country} />
+                                <span className="truncate text-[13px] font-medium">
+                                  {cleanName(p.name)}
+                                </span>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-2.5">
+                                {p.ping_ms !== null && (
+                                  <span className={`font-mono text-xs tabular-nums ${pingColor}`}>
+                                    {p.ping_ms} ms
+                                  </span>
+                                )}
+                                <span className={`hidden text-[11px] sm:inline ${mutedText}`}>
+                                  {p.protocol}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label="Remove server"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    void handleDeleteServer(idx)
+                                  }}
+                                  className={`cursor-pointer rounded p-0.5 opacity-40 transition-opacity group-hover:opacity-80 hover:!opacity-100 ${mutedText}`}
+                                >
+                                  <CancelIcon className="size-3.5" />
+                                </button>
+                              </div>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                </section>
+
+                {/* Mobile/Narrow Footer */}
+                <footer
+                  className={`flex shrink-0 items-center justify-between px-1 text-xs lg:hidden ${mutedText}`}
+                >
+                  <span className="truncate">{state.status}</span>
+                  <span className="shrink-0 font-mono tabular-nums">
+                    127.0.0.1:{state.config.local_port}
+                  </span>
+                </footer>
+              </div>
+            </div>
           ) : (
-            /* Settings View */
-            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
+            /* Responsive Settings View */
+            <div className="mx-auto flex h-full w-full max-w-[660px] flex-col gap-3 overflow-y-auto px-1 pb-4">
               {/* Theme */}
-              <section className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 ${panelCls}`}>
+              <section
+                className={`flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between ${panelCls}`}
+              >
                 <div>
                   <p className="text-sm font-medium">Theme</p>
                   <p className={`text-xs ${mutedText}`}>Black, Dark, or Light appearance</p>
                 </div>
-                <GlassTabs
-                  aria-label="Theme"
-                  size="sm"
-                  value={theme}
-                  onValueChange={handleThemeChange}
-                  options={[
-                    { value: 'PitchBlack', label: 'Black' },
-                    { value: 'Dark', label: 'Dark' },
-                    { value: 'Light', label: 'Light' },
-                  ]}
-                />
+                <div className="shrink-0">
+                  <GlassTabs
+                    aria-label="Theme"
+                    size="sm"
+                    value={theme}
+                    onValueChange={handleThemeChange}
+                    options={[
+                      { value: 'PitchBlack', label: 'Black' },
+                      { value: 'Dark', label: 'Dark' },
+                      { value: 'Light', label: 'Light' },
+                    ]}
+                  />
+                </div>
               </section>
 
-              {/* Routing Mode + Bypass */}
+              {/* Routing Mode + Direct Bypass */}
               <section className={`flex flex-col gap-4 rounded-2xl border p-4 ${panelCls}`}>
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <p className="text-sm font-medium">Routing Mode</p>
                     <p className={`text-xs ${mutedText}`}>How Windows traffic enters the tunnel</p>
                   </div>
-                  <GlassTabs
-                    aria-label="Routing mode"
-                    size="sm"
-                    value={state.config.proxy_mode}
-                    onValueChange={handleModeChange}
-                    options={[
-                      { value: 'SystemProxy', label: 'System' },
-                      { value: 'Tun', label: 'TUN' },
-                      { value: 'LocalOnly', label: 'Local' },
-                    ]}
-                  />
+                  <div className="shrink-0">
+                    <GlassTabs
+                      aria-label="Routing mode"
+                      size="sm"
+                      value={state.config.proxy_mode}
+                      onValueChange={handleModeChange}
+                      options={[
+                        { value: 'SystemProxy', label: 'System' },
+                        { value: 'Tun', label: 'TUN' },
+                        { value: 'LocalOnly', label: 'Local' },
+                      ]}
+                    />
+                  </div>
                 </div>
 
-                <div className={`border-t pt-3 ${subtleBorder}`}>
+                <div className={`border-t pt-3.5 ${subtleBorder}`}>
                   <Switch
                     label="Bypass .ir domains & local network"
                     description="Direct connection for Iranian sites and LAN IPs"
@@ -616,22 +809,81 @@ export default function App() {
                     size="sm"
                   />
                 </div>
+
+                <div className={`flex flex-col gap-2.5 border-t pt-3.5 ${subtleBorder}`}>
+                  <div>
+                    <p className="text-sm font-medium">Direct Bypass (Domains &amp; IPs)</p>
+                    <p className={`text-xs ${mutedText}`}>
+                      Use system internet without VPN (domains, IPs, or CIDR)
+                    </p>
+                  </div>
+
+                  <form
+                    onSubmit={handleAddBypassRule}
+                    className="flex w-full items-center gap-2.5 p-0.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <GlassInput
+                        size="md"
+                        aria-label="Direct domain or IP"
+                        placeholder="digikala.com, 185.143.232.0/22..."
+                        value={bypassInput}
+                        onValueChange={(val) => setBypassInput(val)}
+                        className="w-full"
+                      />
+                    </div>
+                    <GlassButton
+                      type="submit"
+                      size="md"
+                      material="tinted"
+                      pull={false}
+                      disabled={!bypassInput.trim()}
+                      className="shrink-0 whitespace-nowrap bg-neutral-900 text-white dark:bg-white dark:text-neutral-950"
+                    >
+                      Add
+                    </GlassButton>
+                  </form>
+
+                  {state.config.bypass_rules.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {state.config.bypass_rules.map((rule) => (
+                        <span
+                          key={rule}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs ${subtleBorder} ${
+                            isDark ? 'bg-white/[0.04]' : 'bg-black/[0.03]'
+                          }`}
+                        >
+                          <span>{rule}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${rule}`}
+                            onClick={() => void handleRemoveBypassRule(rule)}
+                            className={`cursor-pointer opacity-60 transition-opacity hover:opacity-100 ${mutedText}`}
+                          >
+                            <CancelIcon className="size-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </section>
 
               {/* Subscriptions */}
               <section className={`flex flex-col gap-3 rounded-2xl border p-4 ${panelCls}`}>
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-medium">
                     Subscriptions ({state.config.subscriptions.length})
                   </p>
                   <GlassButton
                     size="sm"
                     material="tinted"
+                    pull={false}
                     disabled={state.config.profiles.length === 0}
                     onClick={handleClearServers}
                     icon={<DeleteIcon />}
                     iconPosition="start"
-                    className="bg-rose-600/90 text-white"
+                    className="shrink-0 whitespace-nowrap bg-rose-600/90 text-white"
                   >
                     Clear Servers
                   </GlassButton>
@@ -653,14 +905,16 @@ export default function App() {
                             <div className="min-w-0">
                               <p className="truncate text-xs font-semibold">
                                 {info?.title || 'Subscription'}
-                                {exp ? <span className="ml-2 font-normal text-amber-500">{exp}</span> : null}
+                                {exp ? (
+                                  <span className="ml-2 font-normal text-amber-500">{exp}</span>
+                                ) : null}
                               </p>
                               <p className={`truncate text-[11px] ${mutedText}`}>{url}</p>
                             </div>
                             <button
                               type="button"
                               onClick={() => void handleRemoveSub(url)}
-                              className="cursor-pointer text-xs font-medium text-rose-500 hover:underline"
+                              className="shrink-0 cursor-pointer text-xs font-medium text-rose-500 hover:underline"
                             >
                               Remove
                             </button>
@@ -671,13 +925,18 @@ export default function App() {
                               <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-500/20">
                                 <div
                                   className={`h-full rounded-full ${
-                                    frac > 0.85 ? 'bg-rose-500' : frac > 0.65 ? 'bg-amber-500' : 'bg-emerald-500'
+                                    frac > 0.85
+                                      ? 'bg-rose-500'
+                                      : frac > 0.65
+                                        ? 'bg-amber-500'
+                                        : 'bg-emerald-500'
                                   }`}
                                   style={{ width: `${Math.max(3, frac * 100)}%` }}
                                 />
                               </div>
                               <p className={`mt-1 text-[11px] tabular-nums ${mutedText}`}>
-                                {formatBytes(used)} / {formatBytes(info.total)} ({Math.round(frac * 100)}%)
+                                {formatBytes(used)} / {formatBytes(info.total)} (
+                                {Math.round(frac * 100)}%)
                               </p>
                             </div>
                           )}
@@ -690,7 +949,7 @@ export default function App() {
 
               {/* Core Logs */}
               <section className={`flex flex-col gap-2.5 rounded-2xl border p-4 ${panelCls}`}>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <p className="text-sm font-medium">Core Logs</p>
                   <GlassButtonGroup aria-label="Log actions" size="sm">
                     <GlassButtonGroupItem
@@ -711,7 +970,7 @@ export default function App() {
                 </div>
 
                 <div
-                  className={`max-h-44 overflow-y-auto rounded-xl border p-3 font-mono text-[11px] leading-relaxed select-text ${subtleBorder} ${
+                  className={`max-h-48 overflow-y-auto rounded-xl border p-3 font-mono text-[11px] leading-relaxed select-text ${subtleBorder} ${
                     isDark ? 'bg-black/40' : 'bg-neutral-100'
                   }`}
                 >
@@ -736,10 +995,10 @@ export default function App() {
               </section>
             </div>
           )}
-        </div>
-      </main>
+        </main>
 
-      <GlassToaster side="bottom" align="end" />
-    </div>
+        <GlassToaster side="bottom" align="end" />
+      </div>
+    </GlassSurfaceProvider>
   )
 }

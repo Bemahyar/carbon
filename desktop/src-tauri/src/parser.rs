@@ -352,8 +352,29 @@ pub fn uri_to_outbound(uri: &str) -> Result<Value, String> {
     }
 }
 
-fn apply_transport(outbound: &mut Value, net_type: &str, params: &HashMap<String, String>) {
-    match net_type.to_ascii_lowercase().as_str() {
+fn apply_transport(outbound: &mut Value, net_type: &str, params: &HashMap<String, String>) -> Result<(), String> {
+    let lower = net_type.to_ascii_lowercase();
+    if lower == "xhttp" || lower == "splithttp" {
+        return Err("Transport 'xhttp/splithttp' is not supported by sing-box v1.11. Select another node.".into());
+    }
+    if (lower == "tcp" || lower == "raw")
+        && params
+            .get("headertype")
+            .map(|h| h.eq_ignore_ascii_case("http"))
+            .unwrap_or(false)
+    {
+        let mut http = json!({
+            "type": "http",
+            "path": params.get("path").cloned().unwrap_or_else(|| "/".to_string())
+        });
+        if let Some(host) = params.get("host").filter(|h| !h.is_empty()) {
+            let hosts: Vec<String> = host.split(',').map(|s| s.trim().to_string()).collect();
+            http["host"] = json!(hosts);
+        }
+        outbound["transport"] = http;
+        return Ok(());
+    }
+    match lower.as_str() {
         "ws" => {
             let mut ws = json!({
                 "type": "ws",
@@ -393,6 +414,7 @@ fn apply_transport(outbound: &mut Value, net_type: &str, params: &HashMap<String
         }
         _ => {}
     }
+    Ok(())
 }
 
 fn normalize_reality_pbk(raw: &str) -> String {
@@ -427,7 +449,7 @@ fn build_tls_from_params(
     let fp = params
         .get("fp")
         .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
         .unwrap_or("chrome")
         .to_string();
 
@@ -501,20 +523,22 @@ fn vless_to_outbound(uri: &str) -> Result<Value, String> {
         "uuid": uuid,
     });
 
-    if let Some(flow) = params.get("flow").map(|s| s.trim()).filter(|f| !f.is_empty()) {
-        let normalized_flow = if flow.eq_ignore_ascii_case("xtls-rprx-vision-udp443") {
-            "xtls-rprx-vision"
-        } else {
-            flow
-        };
-        outbound["flow"] = json!(normalized_flow);
+    if net_type.eq_ignore_ascii_case("tcp") || net_type.eq_ignore_ascii_case("raw") {
+        if let Some(flow) = params.get("flow").map(|s| s.trim()).filter(|f| !f.is_empty()) {
+            let normalized_flow = if flow.eq_ignore_ascii_case("xtls-rprx-vision-udp443") {
+                "xtls-rprx-vision"
+            } else {
+                flow
+            };
+            outbound["flow"] = json!(normalized_flow);
+        }
     }
 
     if let Some(tls) = build_tls_from_params(server, security, &params) {
         outbound["tls"] = tls;
     }
 
-    apply_transport(&mut outbound, net_type, &params);
+    apply_transport(&mut outbound, net_type, &params)?;
     Ok(outbound)
 }
 
@@ -543,7 +567,7 @@ fn trojan_to_outbound(uri: &str) -> Result<Value, String> {
         outbound["tls"] = tls;
     }
 
-    apply_transport(&mut outbound, net_type, &params);
+    apply_transport(&mut outbound, net_type, &params)?;
     Ok(outbound)
 }
 
@@ -605,9 +629,9 @@ fn vmess_to_outbound(uri: &str) -> Result<Value, String> {
     }
 
     if net == "tcp" && header_type == "http" {
-        apply_transport(&mut outbound, "http", &params);
+        apply_transport(&mut outbound, "http", &params)?;
     } else {
-        apply_transport(&mut outbound, &net, &params);
+        apply_transport(&mut outbound, &net, &params)?;
     }
 
     Ok(outbound)

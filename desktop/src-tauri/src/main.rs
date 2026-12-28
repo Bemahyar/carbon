@@ -6,20 +6,23 @@ mod parser;
 mod storage;
 mod sysproxy;
 
-use core::CoreManager;
+use core::{explain_error, normalize_bypass_entry, test_proxy_connectivity, CoreManager};
 use serde::Serialize;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use storage::{AppConfig, ProxyMode, ThemeMode};
-use tauri::{Manager, RunEvent, State};
+use tauri::{RunEvent, State};
 
 struct InnerState {
     config: AppConfig,
     core: CoreManager,
     status: String,
     connected_at: Option<Instant>,
+    last_error: Option<String>,
+    error_hint: Option<String>,
+    real_ping_ms: Option<u32>,
 }
 
 struct SharedState(Arc<Mutex<InnerState>>);
@@ -30,6 +33,9 @@ struct BackendSnapshot {
     running: bool,
     status: String,
     connected_secs: Option<u64>,
+    real_ping_ms: Option<u32>,
+    last_error: Option<String>,
+    error_hint: Option<String>,
     logs: Vec<String>,
 }
 
@@ -47,9 +53,27 @@ struct UpdateResponse {
 
 fn snapshot(inner: &mut InnerState) -> BackendSnapshot {
     let running = inner.core.is_running();
+    if let Some(core_err) = inner.core.get_last_error() {
+        if inner.last_error.as_deref() != Some(core_err.as_str()) {
+            inner.error_hint = Some(explain_error(&core_err));
+            inner.last_error = Some(core_err);
+        }
+    }
     if !running && inner.connected_at.is_some() {
         inner.connected_at = None;
-        inner.status = "Connection stopped — check Core Logs.".into();
+        inner.real_ping_ms = None;
+        if inner.last_error.is_none() {
+            let fallback = inner
+                .core
+                .get_logs()
+                .into_iter()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or_else(|| "sing-box process terminated unexpectedly.".into());
+            inner.error_hint = Some(explain_error(&fallback));
+            inner.last_error = Some(fallback);
+        }
+        inner.status = "Connection failed".into();
     }
     BackendSnapshot {
         config: inner.config.clone(),
@@ -60,8 +84,26 @@ fn snapshot(inner: &mut InnerState) -> BackendSnapshot {
         } else {
             None
         },
+        real_ping_ms: if running { inner.real_ping_ms } else { None },
+        last_error: inner.last_error.clone(),
+        error_hint: inner.error_hint.clone(),
         logs: inner.core.get_logs(),
     }
+}
+
+fn restart_if_running(inner: &mut InnerState) -> Result<(), String> {
+    if inner.core.is_running() {
+        if let Some(idx) = inner.config.selected_index {
+            if let Some(p) = inner.config.profiles.get(idx).cloned() {
+                let mode = inner.config.proxy_mode;
+                let port = inner.config.local_port;
+                let bypass = inner.config.bypass_iran;
+                let rules = inner.config.bypass_rules.clone();
+                inner.core.start(&p.uri, mode, port, bypass, &rules)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn tcp_ping(host: &str, port: u16) -> Option<u32> {
@@ -210,7 +252,7 @@ async fn ping_all(state: State<'_, SharedState>) -> Result<BackendSnapshot, Stri
 
 #[tauri::command]
 async fn connect(index: usize, state: State<'_, SharedState>) -> Result<BackendSnapshot, String> {
-    {
+    let (local_port, profile_name) = {
         let mut inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
         let profile = inner
             .config
@@ -220,22 +262,92 @@ async fn connect(index: usize, state: State<'_, SharedState>) -> Result<BackendS
             .ok_or("Server not found.")?;
         inner.config.selected_index = Some(index);
         inner.config.save();
+        inner.last_error = None;
+        inner.error_hint = None;
+        inner.real_ping_ms = None;
 
         let mode = inner.config.proxy_mode;
         let port = inner.config.local_port;
         let bypass = inner.config.bypass_iran;
+        let rules = inner.config.bypass_rules.clone();
 
-        inner.core.start(&profile.uri, mode, port, bypass)?;
+        if let Err(err) = inner.core.start(&profile.uri, mode, port, bypass, &rules) {
+            inner.connected_at = None;
+            inner.last_error = Some(err.clone());
+            inner.error_hint = Some(explain_error(&err));
+            inner.status = "Connection failed".into();
+            return Ok(snapshot(&mut inner));
+        }
+
         inner.connected_at = Some(Instant::now());
-        inner.status = format!("Connected: {}", profile.name);
-    }
+        inner.status = "Verifying tunnel...".into();
+        (port, profile.name)
+    };
 
-    // Brief check to catch immediate fatal sing-box exits
-    tauri::async_runtime::spawn_blocking(|| thread::sleep(Duration::from_millis(300)))
-        .await
-        .ok();
+    // Wait briefly for sing-box init, then send a real HTTP probe through the proxy
+    let probe_res = tauri::async_runtime::spawn_blocking(move || {
+        thread::sleep(Duration::from_millis(380));
+        let res = test_proxy_connectivity(local_port);
+        if res.is_err() {
+            // Give sing-box stderr reader time to flush exact ERROR/FATAL line
+            thread::sleep(Duration::from_millis(220));
+        }
+        res
+    })
+    .await
+    .map_err(|e| e.to_string())?;
 
     let mut inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
+    let still_running = inner.core.is_running();
+
+    if !still_running {
+        let raw_err = inner
+            .core
+            .get_last_error()
+            .or_else(|| {
+                inner
+                    .core
+                    .get_logs()
+                    .into_iter()
+                    .rev()
+                    .find(|l| l.contains("FATAL") || l.contains("ERROR"))
+            })
+            .unwrap_or_else(|| "sing-box exited immediately after startup.".into());
+        inner.connected_at = None;
+        inner.real_ping_ms = None;
+        inner.last_error = Some(raw_err.clone());
+        inner.error_hint = Some(explain_error(&raw_err));
+        inner.status = "Connection failed".into();
+        return Ok(snapshot(&mut inner));
+    }
+
+    match probe_res {
+        Ok(ms) => {
+            inner.last_error = None;
+            inner.error_hint = None;
+            inner.core.clear_last_error();
+            inner.real_ping_ms = Some(ms);
+            if let Some(p) = inner.config.profiles.get_mut(index) {
+                p.ping_ms = Some(ms);
+            }
+            inner.config.save();
+            inner.status = format!("Connected: {} ({} ms)", profile_name, ms);
+        }
+        Err(probe_err) => {
+            let raw_err = inner
+                .core
+                .get_last_error()
+                .unwrap_or_else(|| format!("Tunnel check failed: {}", probe_err));
+            // Stop broken tunnel so Windows System Proxy isn't left stuck
+            inner.core.stop();
+            inner.connected_at = None;
+            inner.real_ping_ms = None;
+            inner.last_error = Some(raw_err.clone());
+            inner.error_hint = Some(explain_error(&raw_err));
+            inner.status = "Connection failed".into();
+        }
+    }
+
     Ok(snapshot(&mut inner))
 }
 
@@ -243,8 +355,21 @@ async fn connect(index: usize, state: State<'_, SharedState>) -> Result<BackendS
 fn disconnect(state: State<'_, SharedState>) -> Result<BackendSnapshot, String> {
     let mut inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
     inner.core.stop();
+    inner.core.clear_last_error();
     inner.connected_at = None;
+    inner.real_ping_ms = None;
+    inner.last_error = None;
+    inner.error_hint = None;
     inner.status = "Disconnected".into();
+    Ok(snapshot(&mut inner))
+}
+
+#[tauri::command]
+fn clear_error(state: State<'_, SharedState>) -> Result<BackendSnapshot, String> {
+    let mut inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
+    inner.core.clear_last_error();
+    inner.last_error = None;
+    inner.error_hint = None;
     Ok(snapshot(&mut inner))
 }
 
@@ -280,6 +405,7 @@ fn clear_servers(state: State<'_, SharedState>) -> Result<BackendSnapshot, Strin
     let mut inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
     inner.core.stop();
     inner.connected_at = None;
+    inner.real_ping_ms = None;
     inner.config.profiles.clear();
     inner.config.selected_index = None;
     inner.config.save();
@@ -337,15 +463,7 @@ fn set_proxy_mode(
     let mut inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
     inner.config.proxy_mode = mode;
     inner.config.save();
-    if inner.core.is_running() {
-        if let Some(idx) = inner.config.selected_index {
-            if let Some(p) = inner.config.profiles.get(idx).cloned() {
-                let port = inner.config.local_port;
-                let bypass = inner.config.bypass_iran;
-                inner.core.start(&p.uri, mode, port, bypass)?;
-            }
-        }
-    }
+    restart_if_running(&mut inner)?;
     Ok(snapshot(&mut inner))
 }
 
@@ -357,15 +475,42 @@ fn set_bypass_iran(
     let mut inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
     inner.config.bypass_iran = bypass;
     inner.config.save();
-    if inner.core.is_running() {
-        if let Some(idx) = inner.config.selected_index {
-            if let Some(p) = inner.config.profiles.get(idx).cloned() {
-                let mode = inner.config.proxy_mode;
-                let port = inner.config.local_port;
-                inner.core.start(&p.uri, mode, port, bypass)?;
+    restart_if_running(&mut inner)?;
+    Ok(snapshot(&mut inner))
+}
+
+#[tauri::command]
+fn add_bypass_rule(
+    rule: String,
+    state: State<'_, SharedState>,
+) -> Result<BackendSnapshot, String> {
+    let mut inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
+    let mut added = 0usize;
+    for part in rule.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
+        if let Some(clean) = normalize_bypass_entry(part) {
+            if !inner.config.bypass_rules.iter().any(|r| r == &clean) {
+                inner.config.bypass_rules.push(clean);
+                added += 1;
             }
         }
     }
+    if added == 0 {
+        return Err("Enter a valid domain, IP, or CIDR (e.g. example.com or 1.2.3.4).".into());
+    }
+    inner.config.save();
+    restart_if_running(&mut inner)?;
+    Ok(snapshot(&mut inner))
+}
+
+#[tauri::command]
+fn remove_bypass_rule(
+    rule: String,
+    state: State<'_, SharedState>,
+) -> Result<BackendSnapshot, String> {
+    let mut inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
+    inner.config.bypass_rules.retain(|r| r != &rule);
+    inner.config.save();
+    restart_if_running(&mut inner)?;
     Ok(snapshot(&mut inner))
 }
 
@@ -387,6 +532,9 @@ fn main() {
         core: CoreManager::new(),
         status: "Ready".into(),
         connected_at: None,
+        last_error: None,
+        error_hint: None,
+        real_ping_ms: None,
     }));
 
     let shared_for_exit = Arc::clone(&shared);
@@ -400,6 +548,7 @@ fn main() {
             ping_all,
             connect,
             disconnect,
+            clear_error,
             select_server,
             delete_server,
             clear_servers,
@@ -408,6 +557,8 @@ fn main() {
             set_theme,
             set_proxy_mode,
             set_bypass_iran,
+            add_bypass_rule,
+            remove_bypass_rule,
             clear_logs,
         ])
         .build(tauri::generate_context!())
