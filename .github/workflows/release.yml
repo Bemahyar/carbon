@@ -1,0 +1,52 @@
+name: Build Windows Client
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build RustProxy (Release)
+        working-directory: client
+        run: cargo build --release
+
+      - name: Bundle exe with sing-box & wintun
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist
+          Copy-Item client/target/release/rust-proxy.exe dist/
+
+          Invoke-WebRequest -Uri "https://github.com/SagerNet/sing-box/releases/download/v1.11.0/sing-box-1.11.0-windows-amd64.zip" -OutFile sing-box.zip
+          Expand-Archive -Path sing-box.zip -DestinationPath sb_tmp -Force
+          Copy-Item sb_tmp/sing-box-1.11.0-windows-amd64/sing-box.exe dist/
+
+          Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile wintun.zip
+          Expand-Archive -Path wintun.zip -DestinationPath wt_tmp -Force
+          Copy-Item wt_tmp/wintun/bin/amd64/wintun.dll dist/
+
+          Compress-Archive -Path dist/* -DestinationPath RustProxy-Windows-x64.zip -Force
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustProxy-Windows-x64
+          path: RustProxy-Windows-x64.zip
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: RustProxy-Windows-x64.zip

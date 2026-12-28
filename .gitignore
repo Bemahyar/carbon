@@ -1,0 +1,6 @@
+client/target/
+*.exe
+*.dll
+config.json
+rust_proxy_runtime.json
+.env
