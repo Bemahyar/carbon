@@ -754,8 +754,8 @@ export default function App() {
                       : 'bg-neutral-500/60'
               }`}
             />
-            <span className="truncate text-sm font-semibold tracking-tight">RustProxy</span>
-            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.14</span>
+            <span className="truncate text-sm font-semibold tracking-tight">Carbon</span>
+            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.15</span>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">

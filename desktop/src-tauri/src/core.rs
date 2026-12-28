@@ -304,7 +304,7 @@ impl CoreManager {
             inbounds.push(json!({
                 "type": "tun",
                 "tag": "tun-in",
-                "interface_name": "RustProxyTun",
+                "interface_name": "CarbonTun",
                 "address": ["172.19.0.1/30"],
                 "auto_route": true,
                 "strict_route": true,
@@ -407,7 +407,7 @@ impl CoreManager {
             "route": route_cfg
         });
 
-        let config_path = std::env::temp_dir().join("rust_proxy_runtime.json");
+        let config_path = std::env::temp_dir().join("carbon_runtime.json");
         fs::write(&config_path, serde_json::to_string_pretty(&full_config).unwrap())
             .map_err(|e| format!("Failed writing runtime config: {}", e))?;
 

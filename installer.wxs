@@ -1,7 +1,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="RustProxy"
+  <Package Name="Carbon"
            Manufacturer="Bemahyar"
-           Version="0.9.14"
+           Version="0.9.15"
            UpgradeCode="8A7F4C21-9B3E-4D12-A5E6-1F2B3C4D5E6F"
            Scope="perMachine">
 
@@ -9,11 +9,11 @@
     <MediaTemplate EmbedCab="yes" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="RustProxy">
-        <Component Id="RustProxyExeComp">
-          <File Id="RustProxyExe" Source="dist\rust-proxy.exe" KeyPath="yes">
-            <Shortcut Name="RustProxy" Directory="ProgramMenuFolder" WorkingDirectory="INSTALLFOLDER" Advertise="yes" />
-            <Shortcut Name="RustProxy" Directory="DesktopFolder" WorkingDirectory="INSTALLFOLDER" Advertise="yes" />
+      <Directory Id="INSTALLFOLDER" Name="Carbon">
+        <Component Id="CarbonExeComp">
+          <File Id="CarbonExe" Source="dist\rust-proxy.exe" KeyPath="yes">
+            <Shortcut Name="Carbon" Directory="ProgramMenuFolder" WorkingDirectory="INSTALLFOLDER" Advertise="yes" />
+            <Shortcut Name="Carbon" Directory="DesktopFolder" WorkingDirectory="INSTALLFOLDER" Advertise="yes" />
           </File>
         </Component>
         <Component Id="SingBoxExeComp">
@@ -28,8 +28,8 @@
     <StandardDirectory Id="ProgramMenuFolder" />
     <StandardDirectory Id="DesktopFolder" />
 
-    <Feature Id="Main" Title="RustProxy" Level="1">
-      <ComponentRef Id="RustProxyExeComp" />
+    <Feature Id="Main" Title="Carbon" Level="1">
+      <ComponentRef Id="CarbonExeComp" />
       <ComponentRef Id="SingBoxExeComp" />
       <ComponentRef Id="WintunDllComp" />
     </Feature>
