@@ -14,6 +14,19 @@ use std::time::{Duration, Instant};
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
+#[cfg(target_os = "windows")]
+fn flush_windows_dns() {
+    let mut cmd = Command::new("ipconfig");
+    cmd.arg("/flushdns")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(0x08000000);
+    let _ = cmd.status();
+}
+
+#[cfg(not(target_os = "windows"))]
+fn flush_windows_dns() {}
+
 pub struct CoreManager {
     child: Option<Child>,
     logs: Arc<Mutex<Vec<String>>>,
@@ -302,6 +315,7 @@ impl CoreManager {
         let mut route_rules = vec![
             json!({ "action": "sniff" }),
             json!({ "protocol": "dns", "action": "hijack-dns" }),
+            json!({ "ip_cidr": ["10.10.34.34/31", "10.10.34.36/32"], "action": "reject" }),
             json!({ "ip_is_private": true, "outbound": "direct" }),
         ];
 
@@ -419,6 +433,10 @@ impl CoreManager {
         }
         if let Some(stderr) = child.stderr.take() {
             spawn_reader(stderr, Arc::clone(&self.logs), Arc::clone(&self.last_error));
+        }
+
+        if mode == ProxyMode::Tun {
+            flush_windows_dns();
         }
 
         if mode == ProxyMode::SystemProxy {
