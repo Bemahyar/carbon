@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "./components/liquid-glass";
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
@@ -10,9 +11,9 @@ html, body, #root {
   margin: 0;
   padding: 0;
   overflow: hidden;
+  background-color: #070709;
 }
 
-/* Minimal scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

@@ -362,7 +362,7 @@ export default function App() {
       </div>
 
       {/* Top Navigation Bar (40px row) */}
-      <header className={`flex h-16 items-center justify-between border-b px-5 ${subtleBorder}`}>
+      <header className={`flex h-15 shrink-0 items-center justify-between gap-2 border-b px-4 sm:px-5 ${subtleBorder}`}>
         <div className="flex items-center gap-2.5">
           <span
             className={`size-2.5 rounded-full transition-colors ${
@@ -370,12 +370,12 @@ export default function App() {
             }`}
           />
           <span className="text-sm font-semibold tracking-tight">RustProxy</span>
-          <span className={`text-xs ${mutedText}`}>0.9.4</span>
+          <span className={`text-xs ${mutedText}`}>0.9.5</span>
         </div>
 
         <GlassTabs
           aria-label="Navigation"
-          size="md"
+          size="sm"
           value={view}
           onValueChange={(v) => setView(v as 'home' | 'settings')}
           options={[
@@ -387,12 +387,12 @@ export default function App() {
 
       {/* Centered Responsive Content */}
       <main className="min-h-0 overflow-hidden px-4 py-4">
-        <div className="mx-auto flex h-full max-w-[540px] flex-col gap-3">
+        <div className="mx-auto flex h-full w-full max-w-[600px] flex-col gap-3">
           {view === 'home' ? (
             <>
               {/* 1. Connection Panel */}
-              <section className={`flex items-center justify-between gap-3 rounded-2xl border p-4 ${panelCls}`}>
-                <div className="flex min-w-0 items-center gap-3">
+              <section className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 ${panelCls}`}>
+                <div className="flex min-w-0 flex-1 items-center gap-3">
                   {selected ? (
                     <>
                       <FlagIcon code={selected.country} className="h-5 w-7" />
@@ -424,8 +424,8 @@ export default function App() {
                   iconPosition="start"
                   className={
                     state.running
-                      ? 'bg-rose-600 text-white'
-                      : 'bg-emerald-600 text-white'
+                      ? 'shrink-0 bg-rose-600 text-white'
+                      : 'shrink-0 bg-emerald-600 text-white'
                   }
                 >
                   {state.running ? 'Disconnect' : 'Connect'}
@@ -433,22 +433,24 @@ export default function App() {
               </section>
 
               {/* 2. Import Row (48px row: GlassInput lg + GlassButton lg) */}
-              <form onSubmit={handleImport} className="flex items-center gap-2">
-                <GlassInput
-                  size="lg"
-                  aria-label="Config or subscription link"
-                  placeholder="Paste vless, vmess, trojan, ss, or Sub URL..."
-                  value={importText}
-                  onValueChange={(val) => setImportText(val)}
-                  start={<LinkIcon />}
-                  className="min-w-0 flex-1"
-                />
+              <form onSubmit={handleImport} className="flex w-full items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <GlassInput
+                    size="md"
+                    aria-label="Config or subscription link"
+                    placeholder="Paste vless, vmess, trojan, ss, or Sub URL..."
+                    value={importText}
+                    onValueChange={(val) => setImportText(val)}
+                    start={<LinkIcon />}
+                    className="w-full"
+                  />
+                </div>
                 <GlassButton
                   type="submit"
-                  size="lg"
+                  size="md"
                   material="tinted"
                   disabled={busy || !importText.trim()}
-                  className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-950"
+                  className="shrink-0 bg-neutral-900 text-white dark:bg-white dark:text-neutral-950"
                 >
                   Import
                 </GlassButton>
@@ -565,7 +567,7 @@ export default function App() {
             /* Settings View */
             <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
               {/* Theme */}
-              <section className={`flex items-center justify-between gap-3 rounded-2xl border p-4 ${panelCls}`}>
+              <section className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 ${panelCls}`}>
                 <div>
                   <p className="text-sm font-medium">Theme</p>
                   <p className={`text-xs ${mutedText}`}>Black, Dark, or Light appearance</p>
@@ -585,7 +587,7 @@ export default function App() {
 
               {/* Routing Mode + Bypass */}
               <section className={`flex flex-col gap-4 rounded-2xl border p-4 ${panelCls}`}>
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <p className="text-sm font-medium">Routing Mode</p>
                     <p className={`text-xs ${mutedText}`}>How Windows traffic enters the tunnel</p>
