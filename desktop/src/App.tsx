@@ -654,7 +654,7 @@ export default function App() {
 
   const handleMainScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const y = e.currentTarget.scrollTop
-    const next = y > 210
+    const next = y > 275
     if (next !== scrolledDown) {
       setScrolledDown(next)
     }
@@ -694,28 +694,28 @@ export default function App() {
 
   const popoverCls =
     theme === 'PitchBlack'
-      ? 'bg-[#111217]/92 border-white/[0.13] text-neutral-100 shadow-[0_20px_50px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.15)]'
+      ? 'bg-[#101116]/76 border-white/[0.14] text-neutral-100 shadow-[0_20px_50px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.18)]'
       : theme === 'Dark'
-        ? 'bg-[#1d1f27]/92 border-white/[0.14] text-neutral-100 shadow-[0_20px_50px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.16)]'
-        : 'bg-white/92 border-black/[0.1] text-neutral-900 shadow-[0_18px_42px_rgba(0,0,0,0.14),inset_0_1px_0_rgba(255,255,255,0.95)]'
+        ? 'bg-[#1b1d25]/78 border-white/[0.15] text-neutral-100 shadow-[0_20px_50px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.2)]'
+        : 'bg-white/74 border-black/[0.09] text-neutral-900 shadow-[0_18px_42px_rgba(0,0,0,0.12),inset_0_1px_0_rgba(255,255,255,0.98)]'
 
   const menuItemCls = isDark
-    ? 'hover:bg-white/[0.08] text-neutral-100'
-    : 'hover:bg-black/[0.05] text-neutral-800'
+    ? 'hover:bg-white/[0.09] active:bg-white/[0.13] text-neutral-100'
+    : 'hover:bg-black/[0.05] active:bg-black/[0.08] text-neutral-800'
 
   const subtleBorder = isDark ? 'border-white/[0.08]' : 'border-black/[0.08]'
   const mutedText = isDark ? 'text-neutral-400' : 'text-neutral-500'
 
-  const orbMaterial = connecting || state.running ? 'tinted' : 'clear'
+  const orbMaterial = connecting || state.running || Boolean(state.last_error) ? 'tinted' : 'clear'
   const orbCls = connecting
-    ? 'bg-gradient-to-br from-amber-300/95 via-amber-400/90 to-orange-500/90 text-neutral-950 ring-1 ring-amber-200/55 shadow-[0_0_32px_rgba(251,191,36,0.36),inset_0_1px_1px_rgba(255,255,255,0.55)]'
+    ? 'bg-amber-400 text-neutral-950'
     : state.running
-      ? 'bg-gradient-to-br from-[#34d399]/95 via-[#10b981]/88 to-[#0d9488]/95 text-white ring-1 ring-emerald-200/45 shadow-[0_0_34px_rgba(16,185,129,0.42),0_12px_28px_-8px_rgba(13,148,136,0.55),inset_0_1px_1.5px_rgba(255,255,255,0.48)]'
+      ? 'bg-emerald-500 text-white'
       : state.last_error
-        ? 'bg-gradient-to-br from-rose-500/20 to-red-600/15 text-rose-400 ring-1 ring-rose-400/35 shadow-[0_0_26px_rgba(244,63,94,0.22),inset_0_1px_1px_rgba(255,255,255,0.18)]'
+        ? 'bg-rose-500 text-white'
         : isDark
-          ? 'bg-gradient-to-b from-white/[0.11] to-white/[0.03] text-neutral-100 ring-1 ring-white/[0.15] hover:ring-emerald-400/45 hover:text-emerald-300 shadow-[0_10px_26px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.2)]'
-          : 'bg-gradient-to-b from-white/95 to-neutral-100/80 text-neutral-800 ring-1 ring-black/[0.1] hover:ring-emerald-500/45 hover:text-emerald-600 shadow-[0_10px_24px_rgba(0,0,0,0.08),inset_0_1px_1px_rgba(255,255,255,0.95)]'
+          ? 'text-neutral-100 hover:text-emerald-300'
+          : 'text-neutral-800 hover:text-emerald-600'
 
   return (
     <GlassSurfaceProvider surface="hybrid">
@@ -738,9 +738,9 @@ export default function App() {
           ))}
         </div>
 
-        {/* Sticky Frosted Glass Header with 3-Dot Quick Menu */}
+        {/* Sticky Frosted Glass Header with Liquid Glass 3-Dot Menu */}
         <header
-          className={`relative z-30 flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2 sm:px-5 ${headerBg} ${subtleBorder}`}
+          className={`relative z-30 flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-3 py-2 sm:px-5 ${headerBg} ${subtleBorder}`}
         >
           <div className="flex min-w-0 items-center gap-2">
             <span
@@ -755,10 +755,10 @@ export default function App() {
               }`}
             />
             <span className="truncate text-sm font-semibold tracking-tight">Carbon</span>
-            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.15</span>
+            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.16</span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             <GlassTabs
               key={`nav-${theme}`}
               aria-label="Navigation"
@@ -775,8 +775,8 @@ export default function App() {
               ]}
             />
 
-            {/* 3-Dot Liquid Glass Menu */}
-            <div ref={menuRef} className="relative">
+            {/* 3-Dot Liquid Glass Menu matching header pills */}
+            <div ref={menuRef} className="relative shrink-0">
               <GlassButton
                 key={`more-btn-${theme}`}
                 size="sm"
@@ -785,7 +785,7 @@ export default function App() {
                 aria-label="More actions"
                 aria-expanded={menuOpen}
                 onClick={() => setMenuOpen((o) => !o)}
-                style={{ width: 34, height: 34, borderRadius: 9999, padding: 0 }}
+                style={{ width: 32, height: 32, borderRadius: 9999, padding: 0 }}
                 className="flex items-center justify-center"
               >
                 <MoreVerticalIcon className="size-4" />
@@ -794,124 +794,147 @@ export default function App() {
               {menuOpen && (
                 <div
                   role="menu"
-                  className={`absolute top-11 right-0 z-50 w-60 overflow-hidden rounded-2xl border p-1.5 backdrop-blur-2xl backdrop-saturate-150 ${popoverCls}`}
+                  className={`absolute top-11 right-0 z-50 w-64 overflow-hidden rounded-3xl border p-2 backdrop-blur-2xl backdrop-saturate-150 ${popoverCls}`}
                 >
                   <span
                     aria-hidden
-                    className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-white/35 to-transparent"
+                    className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-white/45 to-transparent"
                   />
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => void handlePasteFromClipboard()}
-                    className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors ${menuItemCls}`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <ClipboardIcon className="size-4 text-emerald-500" />
-                      Paste &amp; Import
+                  <div className="flex flex-col gap-0.5">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void handlePasteFromClipboard()}
+                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${menuItemCls}`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <span className="flex size-6 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-500">
+                          <ClipboardIcon className="size-3.5" />
+                        </span>
+                        Paste &amp; Import
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                          isDark ? 'bg-white/[0.08] text-neutral-300' : 'bg-black/[0.05] text-neutral-600'
+                        }`}
+                      >
+                        Ctrl+V
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        setQrOpen(true)
+                      }}
+                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${menuItemCls}`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <span className="flex size-6 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-500">
+                          <QrCodeIcon className="size-3.5" />
+                        </span>
+                        Scan QR Code
+                      </span>
+                      <span className={`text-[10px] ${mutedText}`}>Cam / Img</span>
+                    </button>
+                  </div>
+
+                  <div className={`my-1.5 border-t ${subtleBorder}`} />
+
+                  <div className="flex flex-col gap-0.5">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={busy || state.config.subscriptions.length === 0}
+                      onClick={() => void handleUpdateSubs()}
+                      className={`flex w-full cursor-pointer items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
+                    >
+                      <span
+                        className={`flex size-6 items-center justify-center rounded-full ${
+                          isDark ? 'bg-white/[0.07]' : 'bg-black/[0.05]'
+                        }`}
+                      >
+                        <RefreshIcon className="size-3.5 opacity-85" />
+                      </span>
+                      Update Subscriptions
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={pinging || state.config.profiles.length === 0}
+                      onClick={() => void handlePingAll()}
+                      className={`flex w-full cursor-pointer items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
+                    >
+                      <span
+                        className={`flex size-6 items-center justify-center rounded-full ${
+                          isDark ? 'bg-white/[0.07]' : 'bg-black/[0.05]'
+                        }`}
+                      >
+                        <ZapIcon className="size-3.5 opacity-85" />
+                      </span>
+                      Ping All Servers
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={state.config.profiles.length < 2}
+                      onClick={() => void handleSortPing()}
+                      className={`flex w-full cursor-pointer items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
+                    >
+                      <span
+                        className={`flex size-6 items-center justify-center rounded-full ${
+                          isDark ? 'bg-white/[0.07]' : 'bg-black/[0.05]'
+                        }`}
+                      >
+                        <ArrowDownIcon className="size-3.5 opacity-85" />
+                      </span>
+                      Sort by Lowest Ping
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!selected}
+                      onClick={() => void handleCopySelectedUri()}
+                      className={`flex w-full cursor-pointer items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
+                    >
+                      <span
+                        className={`flex size-6 items-center justify-center rounded-full ${
+                          isDark ? 'bg-white/[0.07]' : 'bg-black/[0.05]'
+                        }`}
+                      >
+                        <CopyIcon className="size-3.5 opacity-85" />
+                      </span>
+                      Copy Selected Config
+                    </button>
+                  </div>
+
+                  <div className={`my-1.5 border-t ${subtleBorder}`} />
+
+                  <div className="flex flex-col items-center gap-1.5 px-1 pt-0.5 pb-1">
+                    <span className={`self-start px-2 text-[10px] font-medium uppercase tracking-wider ${mutedText}`}>
+                      Routing Mode
                     </span>
-                    <span className={`font-mono text-[10px] ${mutedText}`}>Ctrl+V</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      setQrOpen(true)
-                    }}
-                    className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors ${menuItemCls}`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <QrCodeIcon className="size-4 text-emerald-500" />
-                      Scan QR Code
-                    </span>
-                    <span className={`text-[10px] ${mutedText}`}>Cam / Img</span>
-                  </button>
-
-                  <div className={`my-1 border-t ${subtleBorder}`} />
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={busy || state.config.subscriptions.length === 0}
-                    onClick={() => void handleUpdateSubs()}
-                    className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
-                  >
-                    <RefreshIcon className="size-4 opacity-80" />
-                    Update Subscriptions
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={pinging || state.config.profiles.length === 0}
-                    onClick={() => void handlePingAll()}
-                    className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
-                  >
-                    <ZapIcon className="size-4 opacity-80" />
-                    Ping All Servers
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={state.config.profiles.length < 2}
-                    onClick={() => void handleSortPing()}
-                    className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
-                  >
-                    <ArrowDownIcon className="size-4 opacity-80" />
-                    Sort by Lowest Ping
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={!selected}
-                    onClick={() => void handleCopySelectedUri()}
-                    className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
-                  >
-                    <CopyIcon className="size-4 opacity-80" />
-                    Copy Selected Config
-                  </button>
-
-                  <div className={`my-1 border-t ${subtleBorder}`} />
-
-                  <div className="px-2 py-1.5">
-                    <p className={`mb-1.5 text-[10px] font-medium uppercase tracking-wider ${mutedText}`}>
-                      Quick Mode
-                    </p>
-                    <div className="grid grid-cols-3 gap-1">
-                      {(
-                        [
-                          ['SystemProxy', 'System'],
-                          ['Tun', 'TUN'],
-                          ['LocalOnly', 'Local'],
-                        ] as const
-                      ).map(([val, lbl]) => {
-                        const active = state.config.proxy_mode === val
-                        return (
-                          <button
-                            key={val}
-                            type="button"
-                            onClick={() => {
-                              void handleModeChange(val)
-                              setMenuOpen(false)
-                            }}
-                            className={`cursor-pointer rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
-                              active
-                                ? 'bg-emerald-500/20 text-emerald-500 ring-1 ring-emerald-500/40'
-                                : isDark
-                                  ? 'bg-white/[0.05] text-neutral-300 hover:bg-white/[0.1]'
-                                  : 'bg-black/[0.04] text-neutral-700 hover:bg-black/[0.08]'
-                            }`}
-                          >
-                            {lbl}
-                          </button>
-                        )
-                      })}
-                    </div>
+                    <GlassTabs
+                      key={`menu-mode-${theme}`}
+                      aria-label="Quick routing mode"
+                      size="sm"
+                      value={state.config.proxy_mode}
+                      onValueChange={(v) => {
+                        void handleModeChange(v)
+                        setMenuOpen(false)
+                      }}
+                      options={[
+                        { value: 'SystemProxy', label: 'System' },
+                        { value: 'Tun', label: 'TUN' },
+                        { value: 'LocalOnly', label: 'Local' },
+                      ]}
+                    />
                   </div>
                 </div>
               )}
@@ -971,13 +994,7 @@ export default function App() {
                     disabled={connecting || (!state.running && !selected)}
                     onClick={handleConnectToggle}
                     style={{ width: 34, height: 34, borderRadius: 9999, padding: 0 }}
-                    className={`flex items-center justify-center ${
-                      state.running
-                        ? 'bg-gradient-to-br from-[#34d399] to-[#0d9488] text-white'
-                        : connecting
-                          ? 'bg-amber-400 text-neutral-950'
-                          : ''
-                    }`}
+                    className={`flex items-center justify-center ${orbCls}`}
                   >
                     <PowerIcon className="size-4" />
                   </GlassButton>

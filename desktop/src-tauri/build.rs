@@ -1,9 +1,6 @@
 fn main() {
-    #[cfg(target_os = "windows")]
-    {
-        let windows = tauri_build::WindowsAttributes::new().app_manifest(
-            r#"
-<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+    let windows = tauri_build::WindowsAttributes::new().app_manifest(
+        r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <dependency>
     <dependentAssembly>
       <assemblyIdentity
@@ -23,15 +20,8 @@ fn main() {
       </requestedPrivileges>
     </security>
   </trustInfo>
-</assembly>
-"#,
-        );
-        tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))
-            .expect("failed to run tauri-build");
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        tauri_build::build();
-    }
+</assembly>"#,
+    );
+    tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))
+        .expect("failed to run tauri-build");
 }
