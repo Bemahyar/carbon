@@ -3,18 +3,87 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Profile {
     pub name: String,
     pub uri: String,
+    #[serde(default)]
+    pub protocol: String,
+    #[serde(default)]
+    pub server: String,
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default)]
+    pub ping_ms: Option<u32>,
+    #[serde(default)]
+    pub sub_url: Option<String>,
+    #[serde(default)]
+    pub country: String,
+    #[serde(default)]
+    pub security: String,
+    #[serde(default)]
+    pub transport: String,
+    #[serde(default)]
+    pub sni: String,
 }
 
-#[derive(Serialize, Deserialize, Default, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct SubInfo {
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub upload: u64,
+    #[serde(default)]
+    pub download: u64,
+    #[serde(default)]
+    pub total: u64,
+    #[serde(default)]
+    pub expire: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum ProxyMode {
+    #[default]
+    SystemProxy,
+    Tun,
+    LocalOnly,
+}
+
+fn default_port() -> u16 {
+    10808
+}
+
+#[derive(Serialize, Deserialize, Clone)]
 pub struct AppConfig {
+    #[serde(default)]
     pub profiles: Vec<Profile>,
+    #[serde(default)]
     pub subscriptions: Vec<String>,
+    #[serde(default)]
+    pub sub_infos: Vec<SubInfo>,
+    #[serde(default)]
     pub selected_index: Option<usize>,
-    pub tun_enabled: bool,
+    #[serde(default)]
+    pub proxy_mode: ProxyMode,
+    #[serde(default = "default_port")]
+    pub local_port: u16,
+    #[serde(default)]
+    pub bypass_iran: bool,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            profiles: Vec::new(),
+            subscriptions: Vec::new(),
+            sub_infos: Vec::new(),
+            selected_index: None,
+            proxy_mode: ProxyMode::SystemProxy,
+            local_port: 10808,
+            bypass_iran: true,
+        }
+    }
 }
 
 impl AppConfig {
