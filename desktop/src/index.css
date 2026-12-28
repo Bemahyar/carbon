@@ -4,6 +4,7 @@
 
 :root {
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  color-scheme: light;
 }
 
 html, body, #root {
@@ -11,6 +12,20 @@ html, body, #root {
   margin: 0;
   padding: 0;
   overflow: hidden;
+  background-color: #f4f5f7;
+}
+
+html.dark,
+html.dark body,
+html.dark #root {
+  color-scheme: dark;
+  background-color: #16171b;
+}
+
+html.pitch-black,
+html.pitch-black body,
+html.pitch-black #root {
+  color-scheme: dark;
   background-color: #070709;
 }
 
