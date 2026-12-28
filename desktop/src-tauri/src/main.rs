@@ -541,6 +541,14 @@ fn clear_logs(state: State<'_, SharedState>) -> Result<BackendSnapshot, String> 
 }
 
 fn main() {
+    #[cfg(target_os = "windows")]
+    {
+        if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGS").is_none() {
+            let args = "--js-flags=--max-old-space-size=64 --renderer-process-limit=1 --disable-background-networking --disable-sync --disable-extensions --disable-default-apps --disable-component-update --no-first-run --disk-cache-size=1 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints";
+            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGS", args);
+        }
+    }
+
     let mut config = AppConfig::load();
     for p in &mut config.profiles {
         parser::enrich_profile(p);

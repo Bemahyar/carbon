@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import {
   GlassButton,
@@ -31,7 +31,9 @@ import {
   SlidersIcon,
   ZapIcon,
 } from '@/Icons'
-import { decodeQrFromBlob, QrScannerModal } from '@/QrScannerModal'
+const QrScannerModal = lazy(() =>
+  import('@/QrScannerModal').then((m) => ({ default: m.QrScannerModal })),
+)
 
 type ProxyMode = 'SystemProxy' | 'Tun' | 'LocalOnly'
 type ThemeMode = 'PitchBlack' | 'Dark' | 'Light'
@@ -112,11 +114,35 @@ const DEFAULT_STATE: BackendState = {
   logs: [],
 }
 
-const COLS = 19
-const ROWS = 11
-const fade = (col: number, row: number) => {
-  const d = Math.hypot((col - (COLS - 1) / 2) / (COLS / 2), (row - (ROWS - 1) / 2) / (ROWS / 2))
-  return Math.min(1, Math.max(0, (1 - d) / 0.55))
+function UptimeText({
+  running,
+  baseSecs,
+  pingMs,
+}: {
+  running: boolean
+  baseSecs: number | null
+  pingMs: number | null
+}) {
+  const [secs, setSecs] = useState(baseSecs ?? 0)
+
+  useEffect(() => {
+    setSecs(baseSecs ?? 0)
+  }, [baseSecs, running])
+
+  useEffect(() => {
+    if (!running) return
+    const id = window.setInterval(() => {
+      if (!document.hidden) setSecs((s) => s + 1)
+    }, 1000)
+    return () => window.clearInterval(id)
+  }, [running])
+
+  return (
+    <>
+      {formatUptime(secs)}
+      {pingMs !== null ? ` · ${pingMs} ms` : ''}
+    </>
+  )
 }
 
 function applyDomTheme(mode: ThemeMode) {
@@ -208,9 +234,16 @@ export default function App() {
   useEffect(() => {
     if (!state.running) return
     const id = window.setInterval(() => {
-      void syncState()
-    }, 1000)
-    return () => window.clearInterval(id)
+      if (!document.hidden) void syncState()
+    }, 15000)
+    const onVis = () => {
+      if (!document.hidden) void syncState()
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      window.clearInterval(id)
+      document.removeEventListener('visibilitychange', onVis)
+    }
   }, [state.running, syncState])
 
   const theme = state.config.theme
@@ -241,7 +274,7 @@ export default function App() {
       cancelAnimationFrame(raf1)
       cancelAnimationFrame(raf2)
     }
-  }, [view, state.last_error, state.running, collapsedGroups, scrolledDown])
+  }, [view, state.last_error])
 
   // بستن منوی سه‌نقطه با کلیک بیرون یا Escape
   useEffect(() => {
@@ -302,7 +335,7 @@ export default function App() {
             const blob = item.getAsFile()
             if (blob) {
               e.preventDefault()
-              void decodeQrFromBlob(blob).then((decoded) => {
+              void import('@/QrScannerModal').then(({ decodeQrFromBlob }) => decodeQrFromBlob(blob)).then((decoded) => {
                 if (decoded) {
                   void importRawValue(decoded, 'QR Paste')
                 } else {
@@ -336,6 +369,7 @@ export default function App() {
             const imgType = ci.types.find((t) => t.startsWith('image/'))
             if (imgType) {
               const blob = await ci.getType(imgType)
+              const { decodeQrFromBlob } = await import('@/QrScannerModal')
               const decoded = await decodeQrFromBlob(blob)
               if (decoded) {
                 await importRawValue(decoded, 'QR Paste')
@@ -724,19 +758,18 @@ export default function App() {
       >
         <div
           aria-hidden
-          className="pointer-events-none absolute top-1/2 left-1/2 -z-10 grid -translate-x-1/2 -translate-y-1/2 grid-cols-[repeat(19,48px)]"
-        >
-          {Array.from({ length: COLS * ROWS }, (_, i) => (
-            <span
-              key={i}
-              className="relative size-12"
-              style={{ opacity: fade(i % COLS, Math.floor(i / COLS)) * 0.45 }}
-            >
-              <span className="absolute inset-x-0 top-0 h-px bg-black/[0.07] dark:bg-white/[0.07]" />
-              <span className="absolute inset-y-0 left-0 w-px bg-black/[0.07] dark:bg-white/[0.07]" />
-            </span>
-          ))}
-        </div>
+          className="pointer-events-none absolute inset-0 -z-10 opacity-45"
+          style={{
+            backgroundImage: isDark
+              ? 'linear-gradient(to right, rgba(255,255,255,0.07) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.07) 1px, transparent 1px)'
+              : 'linear-gradient(to right, rgba(0,0,0,0.07) 1px, transparent 1px), linear-gradient(to bottom, rgba(0,0,0,0.07) 1px, transparent 1px)',
+            backgroundSize: '48px 48px',
+            backgroundPosition: 'center center',
+            maskImage: 'radial-gradient(ellipse 65% 60% at 50% 50%, black 45%, transparent 100%)',
+            WebkitMaskImage:
+              'radial-gradient(ellipse 65% 60% at 50% 50%, black 45%, transparent 100%)',
+          }}
+        />
 
         {/* Sticky Frosted Glass Header with Liquid Glass 3-Dot Menu */}
         <header
@@ -755,7 +788,7 @@ export default function App() {
               }`}
             />
             <span className="truncate text-sm font-semibold tracking-tight">Carbon</span>
-            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.16</span>
+            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.17</span>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
@@ -978,7 +1011,7 @@ export default function App() {
                       {connecting
                         ? 'Connecting...'
                         : state.running && state.connected_secs !== null
-                          ? `${formatUptime(state.connected_secs)}${state.real_ping_ms !== null ? ` · ${state.real_ping_ms} ms` : ''}`
+                          ? <UptimeText running={state.running} baseSecs={state.connected_secs} pingMs={state.real_ping_ms} />
                           : modeLabel}
                     </p>
                   </div>
@@ -1092,8 +1125,11 @@ export default function App() {
                     </p>
                     {state.running && state.connected_secs !== null ? (
                       <p className={`font-mono text-xs tabular-nums ${mutedText}`}>
-                        {formatUptime(state.connected_secs)}
-                        {state.real_ping_ms !== null ? ` · ${state.real_ping_ms} ms` : ''}
+                        <UptimeText
+                          running={state.running}
+                          baseSecs={state.connected_secs}
+                          pingMs={state.real_ping_ms}
+                        />
                       </p>
                     ) : (
                       <p className={`text-xs ${mutedText}`}>
@@ -1769,13 +1805,17 @@ export default function App() {
           )}
         </div>
 
-        <QrScannerModal
-          open={qrOpen}
-          isDark={isDark}
-          themeKey={theme}
-          onClose={() => setQrOpen(false)}
-          onDetected={(val) => void importRawValue(val, 'QR')}
-        />
+        {qrOpen && (
+          <Suspense fallback={null}>
+            <QrScannerModal
+              open={qrOpen}
+              isDark={isDark}
+              themeKey={theme}
+              onClose={() => setQrOpen(false)}
+              onDetected={(val) => void importRawValue(val, 'QR')}
+            />
+          </Suspense>
+        )}
 
         <GlassToaster side="bottom" align="end" />
       </div>
