@@ -13,10 +13,12 @@ pub fn import_input(input: &str) -> Result<(Vec<Profile>, Option<String>), Strin
             .into_string()
             .map_err(|e| format!("Read error: {}", e))?;
 
-        let decoded = general_purpose::STANDARD
+        let decoded_bytes = general_purpose::STANDARD
             .decode(body.trim())
             .or_else(|_| general_purpose::STANDARD_NO_PAD.decode(body.trim()))
-            .ok()
+            .ok();
+
+        let decoded = decoded_bytes
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .unwrap_or(body);
 

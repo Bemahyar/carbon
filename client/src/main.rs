@@ -125,13 +125,14 @@ impl eframe::App for ProxyApp {
             ui.separator();
 
             egui::ScrollArea::vertical().show(ui, |ui| {
+                let mut select_idx = None;
                 let mut delete_idx = None;
+
                 for (i, profile) in self.config.profiles.iter().enumerate() {
                     let selected = self.config.selected_index == Some(i);
                     ui.horizontal(|ui| {
                         if ui.selectable_label(selected, &profile.name).clicked() {
-                            self.config.selected_index = Some(i);
-                            self.config.save();
+                            select_idx = Some(i);
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.small_button("X").clicked() {
@@ -139,6 +140,11 @@ impl eframe::App for ProxyApp {
                             }
                         });
                     });
+                }
+
+                if let Some(idx) = select_idx {
+                    self.config.selected_index = Some(idx);
+                    self.config.save();
                 }
 
                 if let Some(idx) = delete_idx {
