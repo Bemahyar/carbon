@@ -1,4 +1,4 @@
-name: Build Windows & Android Releases
+name: Build Windows (Liquid Glass) & Android Releases
 
 on:
   push:
@@ -16,18 +16,73 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build RustProxy (Release)
-        working-directory: client
+      - name: Generate Windows app icons (PNG & ICO)
+        shell: pwsh
+        run: |
+          python - << 'PY'
+          import math, os, struct, zlib
+
+          def make_png(size):
+              c = (size - 1) / 2.0
+              r_outer = size * 0.45
+              r_ring = size * 0.32
+              r_ring_w = size * 0.055
+              r_core = size * 0.13
+              rows = []
+              for y in range(size):
+                  row = bytearray([0])
+                  for x in range(size):
+                      d = math.hypot(x - c, y - c)
+                      if d <= r_outer:
+                          if abs(d - r_ring) <= r_ring_w:
+                              row += bytes([240, 240, 244, 255])
+                          elif d <= r_core:
+                              row += bytes([22, 185, 129, 255])
+                          else:
+                              row += bytes([15, 15, 18, 255])
+                      else:
+                          row += bytes([0, 0, 0, 0])
+                  rows.append(bytes(row))
+              def chunk(tag, data):
+                  return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+              ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+              return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b"")
+
+          os.makedirs("desktop/src-tauri/icons", exist_ok=True)
+          png128 = make_png(128)
+          open("desktop/src-tauri/icons/icon.png", "wb").write(png128)
+
+          png32 = make_png(32)
+          ico = struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", 32, 32, 0, 0, 1, 32, len(png32), 22) + png32
+          open("desktop/src-tauri/icons/icon.ico", "wb").write(ico)
+          PY
+
+      - name: Install Liquid Glass UI (verbatim via shadcn@4.24.1) & Build Frontend
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          npm install
+          npx --yes shadcn@4.24.1 add https://liquidglass.onemorethink.dev/r/liquid-glass.json --yes --overwrite
+          npm run build
+
+      - name: Build RustProxy Tauri v2 Binary (Release)
+        working-directory: desktop/src-tauri
+        shell: pwsh
         run: cargo build --release
 
       - name: Prepare Windows binaries
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist
-          Copy-Item client/target/release/rust-proxy.exe dist/
+          Copy-Item desktop/src-tauri/target/release/rust-proxy.exe dist/
 
           Invoke-WebRequest -Uri "https://github.com/SagerNet/sing-box/releases/download/v1.11.0/sing-box-1.11.0-windows-amd64.zip" -OutFile sing-box.zip
           Expand-Archive -Path sing-box.zip -DestinationPath sb_tmp -Force
@@ -106,7 +161,6 @@ jobs:
           if [ -z "$NDK_BUILD" ]; then
             NDK_BUILD=$(find "$ANDROID_HOME/ndk" -maxdepth 3 -name ndk-build 2>/dev/null | sort -V | tail -n 1)
           fi
-          echo "Using ndk-build: $NDK_BUILD"
           cat << 'MK' > hev-src/Application.mk
           APP_ABI := arm64-v8a armeabi-v7a
           APP_PLATFORM := android-21

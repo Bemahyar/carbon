@@ -1,4 +1,9 @@
 client/target/
+desktop/node_modules/
+desktop/dist/
+desktop/src/components/liquid-glass/
+desktop/src-tauri/target/
+desktop/src-tauri/icons/
 android/.gradle/
 android/build/
 android/app/build/
