@@ -600,7 +600,7 @@ export default function App() {
               }`}
             />
             <span className="truncate text-sm font-semibold tracking-tight">RustProxy</span>
-            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.11</span>
+            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.12</span>
           </div>
 
           <div className="shrink-0">

@@ -47,9 +47,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist
           Copy-Item desktop/src-tauri/target/release/rust-proxy.exe dist/
 
-          Invoke-WebRequest -Uri "https://github.com/SagerNet/sing-box/releases/download/v1.11.0/sing-box-1.11.0-windows-amd64.zip" -OutFile sing-box.zip
+          Invoke-WebRequest -Uri "https://github.com/SagerNet/sing-box/releases/download/v1.14.12/sing-box-1.14.12-windows-amd64.zip" -OutFile sing-box.zip
           Expand-Archive -Path sing-box.zip -DestinationPath sb_tmp -Force
-          Copy-Item sb_tmp/sing-box-1.11.0-windows-amd64/sing-box.exe dist/
+          Copy-Item sb_tmp/sing-box-1.14.12-windows-amd64/sing-box.exe dist/
 
           Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile wintun.zip
           Expand-Archive -Path wintun.zip -DestinationPath wt_tmp -Force
@@ -134,9 +134,9 @@ jobs:
           cp hev-src/libs/arm64-v8a/libhev-socks5-tunnel.so android/app/src/main/jniLibs/arm64-v8a/
           cp hev-src/libs/armeabi-v7a/libhev-socks5-tunnel.so android/app/src/main/jniLibs/armeabi-v7a/
 
-      - name: Download sing-box v1.11.0 (arm64 & armv7)
+      - name: Download sing-box v1.14.12 (arm64 & armv7)
         run: |
-          SB_VER="1.11.0"
+          SB_VER="1.14.12"
           curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-linux-arm64.tar.gz" -o sb-arm64.tar.gz
           tar -xzf sb-arm64.tar.gz
           cp sing-box-${SB_VER}-linux-arm64/sing-box android/app/src/main/jniLibs/arm64-v8a/libsingbox.so
