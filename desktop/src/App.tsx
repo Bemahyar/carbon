@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 
 import {
   GlassButton,
@@ -17,6 +17,7 @@ import {
   AlertIcon,
   ArrowDownIcon,
   CancelIcon,
+  ChevronDownIcon,
   CopyIcon,
   DeleteIcon,
   HomeIcon,
@@ -74,6 +75,15 @@ interface BackendState {
   last_error: string | null
   error_hint: string | null
   logs: string[]
+}
+
+interface ServerGroup {
+  key: string
+  subUrl: string | null
+  title: string
+  info?: SubInfo
+  bestPing: number | null
+  items: { profile: Profile; index: number }[]
 }
 
 const DEFAULT_STATE: BackendState = {
@@ -142,11 +152,26 @@ function cleanName(name: string): string {
   return name.replace(/[\u{1F1E6}-\u{1F1FF}\uFE0F]/gu, '').trim() || name
 }
 
+function subDisplayName(url: string, info?: SubInfo): string {
+  if (info?.title?.trim()) return info.title.trim()
+  try {
+    return new URL(url).hostname
+  } catch {
+    return 'Subscription'
+  }
+}
+
+function pingColorCls(ms: number | null): string {
+  if (ms === null) return ''
+  return ms < 200 ? 'text-emerald-500' : ms < 550 ? 'text-amber-500' : 'text-rose-500'
+}
+
 export default function App() {
   const [state, setState] = useState<BackendState>(DEFAULT_STATE)
   const [view, setView] = useState<'home' | 'settings'>('home')
   const [importText, setImportText] = useState('')
   const [bypassInput, setBypassInput] = useState('')
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [connecting, setConnecting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [pinging, setPinging] = useState(false)
@@ -207,6 +232,81 @@ export default function App() {
     state.config.selected_index !== null
       ? state.config.profiles[state.config.selected_index] ?? null
       : null
+
+  const serverGroups = useMemo<ServerGroup[]>(() => {
+    const infoMap = new Map<string, SubInfo>()
+    for (const s of state.config.sub_infos) {
+      infoMap.set(s.url, s)
+    }
+
+    const byKey = new Map<string, ServerGroup>()
+    const order: string[] = []
+
+    const ensureGroup = (subUrl: string | null) => {
+      const key = subUrl ? `sub:${subUrl}` : 'manual'
+      let g = byKey.get(key)
+      if (!g) {
+        const info = subUrl ? infoMap.get(subUrl) : undefined
+        g = {
+          key,
+          subUrl,
+          title: subUrl ? subDisplayName(subUrl, info) : 'Manual Servers',
+          info,
+          bestPing: null,
+          items: [],
+        }
+        byKey.set(key, g)
+        order.push(key)
+      }
+      return g
+    }
+
+    for (const url of state.config.subscriptions) {
+      ensureGroup(url)
+    }
+
+    state.config.profiles.forEach((profile, index) => {
+      const g = ensureGroup(profile.sub_url ?? null)
+      g.items.push({ profile, index })
+      if (profile.ping_ms !== null) {
+        g.bestPing = g.bestPing === null ? profile.ping_ms : Math.min(g.bestPing, profile.ping_ms)
+      }
+    })
+
+    return order.map((k) => byKey.get(k)!).filter((g) => g.items.length > 0)
+  }, [state.config.profiles, state.config.subscriptions, state.config.sub_infos])
+
+  const selectedGroupKey = useMemo(() => {
+    if (selected) {
+      return selected.sub_url ? `sub:${selected.sub_url}` : 'manual'
+    }
+    return serverGroups[0]?.key ?? null
+  }, [selected, serverGroups])
+
+  const isGroupOpen = (key: string): boolean => {
+    if (key in collapsedGroups) return !collapsedGroups[key]
+    if (serverGroups.length <= 1) return true
+    return key === selectedGroupKey
+  }
+
+  const toggleGroup = (key: string) => {
+    setCollapsedGroups((prev) => {
+      const currentlyOpen =
+        key in prev ? !prev[key] : serverGroups.length <= 1 || key === selectedGroupKey
+      return { ...prev, [key]: currentlyOpen }
+    })
+  }
+
+  const allGroupsOpen = serverGroups.length > 0 && serverGroups.every((g) => isGroupOpen(g.key))
+
+  const toggleAllGroups = () => {
+    const nextCollapsed = allGroupsOpen
+    const next: Record<string, boolean> = {}
+    for (const g of serverGroups) {
+      next[g.key] = nextCollapsed
+    }
+    setCollapsedGroups(next)
+  }
 
   const modeLabel =
     state.config.proxy_mode === 'SystemProxy'
@@ -441,6 +541,13 @@ export default function App() {
         ? 'bg-[#1e2027] border-white/[0.09]'
         : 'bg-white border-black/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.03)]'
 
+  const groupCardCls =
+    theme === 'PitchBlack'
+      ? 'bg-white/[0.025] border-white/[0.07]'
+      : theme === 'Dark'
+        ? 'bg-white/[0.03] border-white/[0.08]'
+        : 'bg-black/[0.02] border-black/[0.07]'
+
   const subtleBorder = isDark ? 'border-white/[0.08]' : 'border-black/[0.08]'
   const mutedText = isDark ? 'text-neutral-400' : 'text-neutral-500'
 
@@ -499,7 +606,7 @@ export default function App() {
               }`}
             />
             <span className="truncate text-sm font-semibold tracking-tight">RustProxy</span>
-            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.9</span>
+            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.10</span>
           </div>
 
           <div className="shrink-0">
@@ -583,7 +690,6 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Selected Server Compact Pill */}
                   <div
                     className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 ${subtleBorder} ${
                       isDark ? 'bg-white/[0.03]' : 'bg-black/[0.025]'
@@ -709,11 +815,29 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Right Column: Collapsible Subscription Summary Groups */}
               <div className="flex min-h-0 flex-col gap-2.5">
                 <div className="flex shrink-0 items-center justify-between gap-2 px-0.5 py-0.5">
-                  <span className={`text-xs font-medium ${mutedText}`}>
-                    Servers ({state.config.profiles.length})
-                  </span>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className={`truncate text-xs font-medium ${mutedText}`}>
+                      {serverGroups.length > 1
+                        ? `${serverGroups.length} Groups · ${state.config.profiles.length} Servers`
+                        : `Servers (${state.config.profiles.length})`}
+                    </span>
+                    {serverGroups.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={toggleAllGroups}
+                        className={`shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
+                          isDark
+                            ? 'bg-white/[0.06] text-neutral-300 hover:bg-white/[0.11]'
+                            : 'bg-black/[0.05] text-neutral-600 hover:bg-black/[0.09]'
+                        }`}
+                      >
+                        {allGroupsOpen ? 'Collapse' : 'Expand'}
+                      </button>
+                    )}
+                  </div>
 
                   <GlassButtonGroup key={`srv-act-${theme}`} aria-label="Server actions" size="sm">
                     <GlassButtonGroupItem
@@ -746,72 +870,172 @@ export default function App() {
                 <section
                   className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border ${panelCls}`}
                 >
-                  <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-                    {state.config.profiles.length === 0 ? (
+                  <div className="min-h-0 flex-1 overflow-y-auto p-2">
+                    {serverGroups.length === 0 ? (
                       <div
                         className={`flex h-full min-h-28 items-center justify-center px-4 text-center text-xs ${mutedText}`}
                       >
                         No servers yet. Paste a config or subscription link and press Import.
                       </div>
                     ) : (
-                      <ul className="flex flex-col gap-1">
-                        {state.config.profiles.map((p, idx) => {
-                          const isSel = state.config.selected_index === idx
-                          const pingColor =
-                            p.ping_ms === null
-                              ? ''
-                              : p.ping_ms < 200
-                                ? 'text-emerald-500'
-                                : p.ping_ms < 550
-                                  ? 'text-amber-500'
-                                  : 'text-rose-500'
-                          return (
-                            <li
-                              key={`${p.uri}-${idx}`}
-                              onClick={() => void handleSelectServer(idx)}
-                              onDoubleClick={() => void handleDoubleClickServer(idx)}
-                              className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2.5 sm:px-3 ${
-                                isSel
-                                  ? isDark
-                                    ? 'bg-white/[0.09] ring-1 ring-white/[0.14]'
-                                    : 'bg-black/[0.06] ring-1 ring-black/[0.1]'
-                                  : isDark
-                                    ? 'hover:bg-white/[0.04]'
-                                    : 'hover:bg-black/[0.03]'
-                              }`}
-                            >
-                              <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                                <FlagIcon code={p.country} className="size-6" />
-                                <span className="truncate text-[13px] font-medium">
-                                  {cleanName(p.name)}
-                                </span>
-                              </div>
+                      <div className="flex flex-col gap-2">
+                        {serverGroups.map((group) => {
+                          const open = isGroupOpen(group.key)
+                          const hasSelected = group.items.some(
+                            (it) => it.index === state.config.selected_index,
+                          )
+                          const info = group.info
+                          const used = info ? info.upload + info.download : 0
+                          const hasQuota = Boolean(info && info.total > 0)
+                          const frac = hasQuota && info ? Math.min(1, used / info.total) : 0
+                          const exp = info ? formatExpire(info.expire) : null
 
-                              <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
-                                {p.ping_ms !== null && (
-                                  <span className={`font-mono text-xs tabular-nums ${pingColor}`}>
-                                    {p.ping_ms} ms
-                                  </span>
+                          return (
+                            <div
+                              key={group.key}
+                              className={`overflow-hidden rounded-xl border transition-colors ${groupCardCls}`}
+                            >
+                              {/* Collapsible Subscription Summary Header */}
+                              <button
+                                type="button"
+                                aria-expanded={open}
+                                onClick={() => toggleGroup(group.key)}
+                                className={`flex w-full cursor-pointer flex-col gap-1.5 px-3 py-2.5 text-left transition-colors ${
+                                  isDark ? 'hover:bg-white/[0.04]' : 'hover:bg-black/[0.03]'
+                                }`}
+                              >
+                                <div className="flex w-full items-center justify-between gap-2">
+                                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                                    <ChevronDownIcon
+                                      className={`size-4 shrink-0 transition-transform duration-200 ${mutedText} ${
+                                        open ? 'rotate-0' : '-rotate-90'
+                                      }`}
+                                    />
+                                    <span className="truncate text-xs font-semibold">
+                                      {group.title}
+                                    </span>
+                                    {hasSelected && (
+                                      <span
+                                        className={`size-1.5 shrink-0 rounded-full ${
+                                          state.running
+                                            ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.8)]'
+                                            : 'bg-neutral-400'
+                                        }`}
+                                      />
+                                    )}
+                                  </div>
+
+                                  <div className="flex shrink-0 items-center gap-1.5">
+                                    {group.bestPing !== null && (
+                                      <span
+                                        className={`font-mono text-[11px] tabular-nums ${pingColorCls(group.bestPing)}`}
+                                      >
+                                        {group.bestPing} ms
+                                      </span>
+                                    )}
+                                    {exp && (
+                                      <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-500">
+                                        {exp}
+                                      </span>
+                                    )}
+                                    <span
+                                      className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
+                                        isDark
+                                          ? 'bg-white/[0.08] text-neutral-300'
+                                          : 'bg-black/[0.06] text-neutral-600'
+                                      }`}
+                                    >
+                                      {group.items.length}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {hasQuota && info && (
+                                  <div className="flex w-full items-center gap-2 pl-6">
+                                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-neutral-500/20">
+                                      <div
+                                        className={`h-full rounded-full ${
+                                          frac > 0.85
+                                            ? 'bg-rose-500'
+                                            : frac > 0.65
+                                              ? 'bg-amber-500'
+                                              : 'bg-emerald-500'
+                                        }`}
+                                        style={{ width: `${Math.max(3, frac * 100)}%` }}
+                                      />
+                                    </div>
+                                    <span
+                                      className={`shrink-0 font-mono text-[10px] tabular-nums ${mutedText}`}
+                                    >
+                                      {formatBytes(used)} / {formatBytes(info.total)}
+                                    </span>
+                                  </div>
                                 )}
-                                <span className={`hidden text-[11px] sm:inline ${mutedText}`}>
-                                  {p.protocol}
-                                </span>
-                                <button
-                                  type="button"
-                                  aria-label="Remove server"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    void handleDeleteServer(idx)
-                                  }}
-                                  className={`cursor-pointer rounded p-0.5 opacity-45 group-hover:opacity-85 hover:!opacity-100 ${mutedText}`}
+                              </button>
+
+                              {/* Expanded Server Rows */}
+                              {open && (
+                                <ul
+                                  className={`flex flex-col gap-0.5 border-t p-1.5 ${subtleBorder}`}
                                 >
-                                  <CancelIcon className="size-3.5" />
-                                </button>
-                              </div>
-                            </li>
+                                  {group.items.map(({ profile: p, index: idx }) => {
+                                    const isSel = state.config.selected_index === idx
+                                    return (
+                                      <li
+                                        key={`${p.uri}-${idx}`}
+                                        onClick={() => void handleSelectServer(idx)}
+                                        onDoubleClick={() => void handleDoubleClickServer(idx)}
+                                        className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 ${
+                                          isSel
+                                            ? isDark
+                                              ? 'bg-white/[0.09] ring-1 ring-white/[0.14]'
+                                              : 'bg-black/[0.06] ring-1 ring-black/[0.1]'
+                                            : isDark
+                                              ? 'hover:bg-white/[0.04]'
+                                              : 'hover:bg-black/[0.03]'
+                                        }`}
+                                      >
+                                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                          <FlagIcon code={p.country} className="size-6" />
+                                          <span className="truncate text-[13px] font-medium">
+                                            {cleanName(p.name)}
+                                          </span>
+                                        </div>
+
+                                        <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+                                          {p.ping_ms !== null && (
+                                            <span
+                                              className={`font-mono text-xs tabular-nums ${pingColorCls(p.ping_ms)}`}
+                                            >
+                                              {p.ping_ms} ms
+                                            </span>
+                                          )}
+                                          <span
+                                            className={`hidden text-[11px] sm:inline ${mutedText}`}
+                                          >
+                                            {p.protocol}
+                                          </span>
+                                          <button
+                                            type="button"
+                                            aria-label="Remove server"
+                                            onClick={(e) => {
+                                              e.stopPropagation()
+                                              void handleDeleteServer(idx)
+                                            }}
+                                            className={`cursor-pointer rounded p-0.5 opacity-45 group-hover:opacity-85 hover:!opacity-100 ${mutedText}`}
+                                          >
+                                            <CancelIcon className="size-3.5" />
+                                          </button>
+                                        </div>
+                                      </li>
+                                    )
+                                  })}
+                                </ul>
+                              )}
+                            </div>
                           )
                         })}
-                      </ul>
+                      </div>
                     )}
                   </div>
                 </section>
@@ -982,13 +1206,17 @@ export default function App() {
                           const used = info ? info.upload + info.download : 0
                           const frac = info && info.total > 0 ? Math.min(1, used / info.total) : 0
                           const exp = info ? formatExpire(info.expire) : null
+                          const count = state.config.profiles.filter((p) => p.sub_url === url).length
 
                           return (
                             <div key={url} className={`rounded-xl border p-3 ${subtleBorder}`}>
                               <div className="flex items-center justify-between gap-2">
                                 <div className="min-w-0">
                                   <p className="truncate text-xs font-semibold">
-                                    {info?.title || 'Subscription'}
+                                    {subDisplayName(url, info)}
+                                    <span className={`ml-2 font-mono font-normal ${mutedText}`}>
+                                      ({count})
+                                    </span>
                                     {exp ? (
                                       <span className="ml-2 font-normal text-amber-500">{exp}</span>
                                     ) : null}
