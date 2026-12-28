@@ -1,6 +1,7 @@
 use crate::parser::vless_to_outbound;
 use serde_json::json;
 use std::fs;
+use std::path::PathBuf;
 use std::process::{Child, Command};
 
 #[cfg(target_os = "windows")]
@@ -83,15 +84,25 @@ impl CoreManager {
         fs::write(&config_path, serde_json::to_string_pretty(&full_config).unwrap())
             .map_err(|e| format!("Failed writing runtime config: {}", e))?;
 
-        let mut cmd = Command::new("sing-box.exe");
-        cmd.arg("run").arg("-c").arg(&config_path);
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_else(|| PathBuf::from("."));
+
+        let singbox_path = exe_dir.join("sing-box.exe");
+
+        let mut cmd = Command::new(&singbox_path);
+        cmd.current_dir(&exe_dir)
+            .arg("run")
+            .arg("-c")
+            .arg(&config_path);
 
         #[cfg(target_os = "windows")]
         cmd.creation_flags(0x08000000);
 
         let child = cmd
             .spawn()
-            .map_err(|e| format!("Failed to start sing-box.exe: {}", e))?;
+            .map_err(|e| format!("Failed to start sing-box.exe at {:?}: {}", singbox_path, e))?;
 
         self.child = Some(child);
         Ok(())

@@ -1,0 +1,58 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="RustProxy"
+           Manufacturer="Bemahyar"
+           Version="0.2.0"
+           UpgradeCode="8A7F4C21-9B3E-4D12-A5E6-1F2B3C4D5E6F"
+           Scope="perMachine">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="RustProxy">
+        <Component Id="RustProxyExeComp">
+          <File Id="RustProxyExe" Source="dist\rust-proxy.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="SingBoxExeComp">
+          <File Id="SingBoxExe" Source="dist\sing-box.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="WintunDllComp">
+          <File Id="WintunDll" Source="dist\wintun.dll" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="RustProxy">
+        <Component Id="StartMenuShortcut" Guid="7C6D5E4F-1234-4ABC-9DEF-1029384756AB">
+          <Shortcut Id="AppStartMenuShortcut"
+                    Name="RustProxy"
+                    Description="Lightweight Rust Proxy Client"
+                    Target="[#RustProxyExe]"
+                    WorkingDirectory="INSTALLFOLDER" />
+          <RemoveFolder Id="CleanUpShortCut" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\Bemahyar\RustProxy" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="3B2A1C0D-5678-4DEF-8ABC-0918273645FE">
+        <Shortcut Id="AppDesktopShortcut"
+                  Name="RustProxy"
+                  Description="Lightweight Rust Proxy Client"
+                  Target="[#RustProxyExe]"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\Bemahyar\RustProxy" Name="desktop_shortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="RustProxy" Level="1">
+      <ComponentRef Id="RustProxyExeComp" />
+      <ComponentRef Id="SingBoxExeComp" />
+      <ComponentRef Id="WintunDllComp" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+  </Package>
+</Wix>
