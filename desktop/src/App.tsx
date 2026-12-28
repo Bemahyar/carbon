@@ -1,17 +1,16 @@
 import { invoke } from '@tauri-apps/api/core'
-import { HugeiconsIcon } from '@hugeicons/react'
 import {
-  ArrowDown02Icon,
-  Cancel01Icon,
+  ArrowDownIcon,
+  CancelIcon,
   CopyIcon,
-  Delete02Icon,
-  Home03Icon,
-  Link02Icon,
+  DeleteIcon,
+  HomeIcon,
+  LinkIcon,
   PlayIcon,
-  RotateCcwIcon,
-  SlidersHorizontalIcon,
+  RefreshIcon,
+  SlidersIcon,
   ZapIcon,
-} from '@hugeicons/core-free-icons'
+} from '@/Icons'
 import { useCallback, useEffect, useState } from 'react'
 
 import {
@@ -371,7 +370,7 @@ export default function App() {
             }`}
           />
           <span className="text-sm font-semibold tracking-tight">RustProxy</span>
-          <span className={`text-xs ${mutedText}`}>0.9.0</span>
+          <span className={`text-xs ${mutedText}`}>0.9.3</span>
         </div>
 
         <GlassTabs
@@ -380,8 +379,8 @@ export default function App() {
           value={view}
           onValueChange={(v) => setView(v as 'home' | 'settings')}
           options={[
-            { value: 'home', label: 'Home', icon: <HugeiconsIcon icon={Home03Icon} /> },
-            { value: 'settings', label: 'Settings', icon: <HugeiconsIcon icon={SlidersHorizontalIcon} /> },
+            { value: 'home', label: 'Home', icon: <HomeIcon /> },
+            { value: 'settings', label: 'Settings', icon: <SlidersIcon /> },
           ]}
         />
       </header>
@@ -421,7 +420,7 @@ export default function App() {
                   material="tinted"
                   disabled={busy}
                   onClick={handleConnectToggle}
-                  icon={<HugeiconsIcon icon={state.running ? Cancel01Icon : PlayIcon} />}
+                  icon={state.running ? <CancelIcon /> : <PlayIcon />}
                   iconPosition="start"
                   className={
                     state.running
@@ -441,7 +440,7 @@ export default function App() {
                   placeholder="Paste vless, vmess, trojan, ss, or Sub URL..."
                   value={importText}
                   onValueChange={(val) => setImportText(val)}
-                  start={<HugeiconsIcon icon={Link02Icon} />}
+                  start={<LinkIcon />}
                   className="min-w-0 flex-1"
                 />
                 <GlassButton
@@ -467,7 +466,7 @@ export default function App() {
                     disabled={pinging || state.config.profiles.length === 0}
                     onClick={handlePingAll}
                   >
-                    <HugeiconsIcon icon={ZapIcon} />
+                    <ZapIcon />
                   </GlassButtonGroupItem>
                   {state.config.subscriptions.length > 0 && (
                     <GlassButtonGroupItem
@@ -475,7 +474,7 @@ export default function App() {
                       disabled={busy}
                       onClick={handleUpdateSubs}
                     >
-                      <HugeiconsIcon icon={RotateCcwIcon} />
+                      <RefreshIcon />
                     </GlassButtonGroupItem>
                   )}
                   <GlassButtonGroupSeparator />
@@ -484,7 +483,7 @@ export default function App() {
                     disabled={state.config.profiles.length < 2}
                     onClick={handleSortPing}
                   >
-                    <HugeiconsIcon icon={ArrowDown02Icon} />
+                    <ArrowDownIcon />
                   </GlassButtonGroupItem>
                 </GlassButtonGroup>
               </div>
@@ -546,7 +545,7 @@ export default function App() {
                                 }}
                                 className={`cursor-pointer rounded p-0.5 opacity-0 transition-opacity group-hover:opacity-70 hover:!opacity-100 ${mutedText}`}
                               >
-                                <HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+                                <CancelIcon className="size-3.5" />
                               </button>
                             </div>
                           </li>
@@ -628,7 +627,7 @@ export default function App() {
                     material="tinted"
                     disabled={state.config.profiles.length === 0}
                     onClick={handleClearServers}
-                    icon={<HugeiconsIcon icon={Delete02Icon} />}
+                    icon={<DeleteIcon />}
                     iconPosition="start"
                     className="bg-rose-600/90 text-white"
                   >
@@ -697,14 +696,14 @@ export default function App() {
                       disabled={state.logs.length === 0}
                       onClick={handleCopyLogs}
                     >
-                      <HugeiconsIcon icon={CopyIcon} />
+                      <CopyIcon />
                     </GlassButtonGroupItem>
                     <GlassButtonGroupItem
                       reveal="Clear"
                       disabled={state.logs.length === 0}
                       onClick={handleClearLogs}
                     >
-                      <HugeiconsIcon icon={Delete02Icon} />
+                      <DeleteIcon />
                     </GlassButtonGroupItem>
                   </GlassButtonGroup>
                 </div>
