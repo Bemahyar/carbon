@@ -106,8 +106,7 @@ impl CoreManager {
         let full_config = json!({
             "log": {
                 "level": "info",
-                "timestamp": false,
-                "disable_color": true
+                "timestamp": false
             },
             "dns": {
                 "servers": [
@@ -190,12 +189,33 @@ impl CoreManager {
     }
 }
 
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for nc in chars.by_ref() {
+                    if nc.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn spawn_reader<R: Read + Send + 'static>(reader: R, logs: Arc<Mutex<Vec<String>>>) {
     thread::spawn(move || {
         let buf = BufReader::new(reader);
         for line in buf.lines().flatten() {
+            let clean = strip_ansi(&line);
             if let Ok(mut l) = logs.lock() {
-                l.push(line);
+                l.push(clean);
                 if l.len() > 80 {
                     let excess = l.len() - 80;
                     l.drain(0..excess);
