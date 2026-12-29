@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use storage::{AppConfig, ProxyMode, ThemeMode};
+use sysinfo::Networks;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
@@ -29,6 +30,13 @@ struct InnerState {
     last_error: Option<String>,
     error_hint: Option<String>,
     real_ping_ms: Option<u32>,
+    networks: Networks,
+    last_traffic_at: Option<Instant>,
+    last_tun_seen: bool,
+    down_bps: u64,
+    up_bps: u64,
+    session_down: u64,
+    session_up: u64,
 }
 
 struct SharedState(Arc<Mutex<InnerState>>);
@@ -46,6 +54,14 @@ struct BackendSnapshot {
 }
 
 #[derive(Serialize)]
+struct TrafficSnapshot {
+    down_bps: u64,
+    up_bps: u64,
+    session_down: u64,
+    session_up: u64,
+}
+
+#[derive(Serialize)]
 struct ImportResponse {
     state: BackendSnapshot,
     count: usize,
@@ -55,6 +71,69 @@ struct ImportResponse {
 struct UpdateResponse {
     state: BackendSnapshot,
     updated: usize,
+}
+
+fn clean_display_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .filter(|&c| !(('\u{1F1E6}'..='\u{1F1FF}').contains(&c) || c == '\u{FE0F}'))
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        name.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn is_info_node(name: &str, server: &str) -> bool {
+    let host = server.trim().to_lowercase();
+    if host == "127.0.0.1" || host == "0.0.0.0" || host == "localhost" {
+        return true;
+    }
+    let lower = name.to_lowercase();
+    if name.contains('⏳') || name.contains('📅') || name.contains('📊') {
+        return true;
+    }
+    if lower.contains("∞ d")
+        || lower.contains("expire")
+        || lower.contains("remaining")
+        || lower.contains("traffic")
+        || name.contains("انقضا")
+        || name.contains("حجم")
+        || name.contains("باقی")
+    {
+        return true;
+    }
+    let bytes = lower.as_bytes();
+    for unit in [" gb", " mb", " tb"] {
+        if let Some(pos) = lower.find(unit) {
+            if pos > 0 && bytes[pos - 1].is_ascii_digit() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn first_real_server_index(config: &AppConfig) -> Option<usize> {
+    config
+        .profiles
+        .iter()
+        .position(|p| !is_info_node(&p.name, &p.server))
+        .or_else(|| if config.profiles.is_empty() { None } else { Some(0) })
+}
+
+fn reset_traffic(inner: &mut InnerState, clear_totals: bool) {
+    inner.down_bps = 0;
+    inner.up_bps = 0;
+    inner.last_traffic_at = None;
+    inner.last_tun_seen = false;
+    if clear_totals {
+        inner.session_down = 0;
+        inner.session_up = 0;
+    }
+    inner.networks.refresh_list();
 }
 
 fn open_or_focus_main_window(app: &AppHandle) {
@@ -89,6 +168,7 @@ fn snapshot(inner: &mut InnerState) -> BackendSnapshot {
     if !running && inner.connected_at.is_some() {
         inner.connected_at = None;
         inner.real_ping_ms = None;
+        reset_traffic(inner, false);
         if inner.last_error.is_none() {
             let fallback = inner
                 .core
@@ -127,6 +207,7 @@ fn restart_if_running(inner: &mut InnerState) -> Result<(), String> {
                 let bypass = inner.config.bypass_iran;
                 let rules = inner.config.bypass_rules.clone();
                 inner.core.start(&p.uri, mode, port, bypass, &rules)?;
+                reset_traffic(inner, false);
             }
         }
     }
@@ -155,6 +236,82 @@ fn get_state(state: State<'_, SharedState>) -> Result<BackendSnapshot, String> {
 }
 
 #[tauri::command]
+fn get_traffic(state: State<'_, SharedState>) -> Result<TrafficSnapshot, String> {
+    let mut inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
+    if !inner.core.is_running() {
+        inner.down_bps = 0;
+        inner.up_bps = 0;
+        inner.last_traffic_at = None;
+        inner.last_tun_seen = false;
+        return Ok(TrafficSnapshot {
+            down_bps: 0,
+            up_bps: 0,
+            session_down: inner.session_down,
+            session_up: inner.session_up,
+        });
+    }
+
+    inner.networks.refresh_list();
+    let now = Instant::now();
+
+    let mut tun_found = false;
+    let mut tun_rx: u64 = 0;
+    let mut tun_tx: u64 = 0;
+    let mut nic_rx: u64 = 0;
+    let mut nic_tx: u64 = 0;
+
+    for (name, data) in &inner.networks {
+        let lower = name.to_lowercase();
+        if lower.contains("carbontun") || lower.contains("wintun") {
+            tun_found = true;
+            tun_rx = tun_rx.saturating_add(data.received());
+            tun_tx = tun_tx.saturating_add(data.transmitted());
+        } else if !lower.contains("loopback")
+            && !lower.contains("pseudo")
+            && !lower.contains("teredo")
+            && !lower.contains("isatap")
+            && !lower.contains("vethernet")
+        {
+            nic_rx = nic_rx.saturating_add(data.received());
+            nic_tx = nic_tx.saturating_add(data.transmitted());
+        }
+    }
+
+    if tun_found && !inner.last_tun_seen {
+        inner.last_tun_seen = true;
+        inner.last_traffic_at = Some(now);
+        return Ok(TrafficSnapshot {
+            down_bps: 0,
+            up_bps: 0,
+            session_down: inner.session_down,
+            session_up: inner.session_up,
+        });
+    }
+
+    let (rx, tx) = if tun_found {
+        (tun_rx, tun_tx)
+    } else {
+        (nic_rx, nic_tx)
+    };
+
+    if let Some(prev) = inner.last_traffic_at {
+        let dt = now.duration_since(prev).as_secs_f64().max(0.25);
+        inner.down_bps = (rx as f64 / dt) as u64;
+        inner.up_bps = (tx as f64 / dt) as u64;
+        inner.session_down = inner.session_down.saturating_add(rx);
+        inner.session_up = inner.session_up.saturating_add(tx);
+    }
+    inner.last_traffic_at = Some(now);
+
+    Ok(TrafficSnapshot {
+        down_bps: inner.down_bps,
+        up_bps: inner.up_bps,
+        session_down: inner.session_down,
+        session_up: inner.session_up,
+    })
+}
+
+#[tauri::command]
 async fn import_link(
     input: String,
     state: State<'_, SharedState>,
@@ -178,8 +335,8 @@ async fn import_link(
         inner.config.sub_infos.push(info);
     }
     inner.config.profiles.extend(new_profiles);
-    if inner.config.selected_index.is_none() && !inner.config.profiles.is_empty() {
-        inner.config.selected_index = Some(0);
+    if inner.config.selected_index.is_none() {
+        inner.config.selected_index = first_real_server_index(&inner.config);
     }
     inner.config.save();
     inner.status = format!("Imported {} server(s).", count);
@@ -225,9 +382,7 @@ async fn update_subs(state: State<'_, SharedState>) -> Result<UpdateResponse, St
     inner.config.profiles.retain(|p| p.sub_url.is_none());
     inner.config.profiles.extend(all_profiles);
     inner.config.sub_infos = all_infos;
-    if !inner.config.profiles.is_empty() {
-        inner.config.selected_index = Some(0);
-    }
+    inner.config.selected_index = first_real_server_index(&inner.config);
     inner.config.save();
     inner.status = format!(
         "Updated {} sub(s) • {} servers",
@@ -242,16 +397,47 @@ async fn update_subs(state: State<'_, SharedState>) -> Result<UpdateResponse, St
 
 #[tauri::command]
 async fn ping_all(state: State<'_, SharedState>) -> Result<BackendSnapshot, String> {
-    let targets: Vec<(usize, String, u16)> = {
+    let (is_tun_running, local_port, sel_idx, targets) = {
         let inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
-        inner
+        let is_tun_running =
+            inner.core.is_running() && inner.config.proxy_mode == ProxyMode::Tun;
+        let targets: Vec<(usize, String, u16)> = inner
             .config
             .profiles
             .iter()
             .enumerate()
+            .filter(|(_, p)| !is_info_node(&p.name, &p.server))
             .map(|(i, p)| (i, p.server.clone(), p.port))
-            .collect()
+            .collect();
+        (
+            is_tun_running,
+            inner.config.local_port,
+            inner.config.selected_index,
+            targets,
+        )
     };
+
+    // Prevent TUN's gVisor local handshake from overwriting all servers with bogus ~2 ms pings
+    if is_tun_running {
+        let probe =
+            tauri::async_runtime::spawn_blocking(move || test_proxy_connectivity(local_port))
+                .await
+                .map_err(|e| e.to_string())?;
+        let mut inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
+        if let Ok(ms) = probe {
+            inner.real_ping_ms = Some(ms);
+            if let Some(idx) = sel_idx {
+                if let Some(p) = inner.config.profiles.get_mut(idx) {
+                    p.ping_ms = Some(ms);
+                }
+            }
+            inner.config.save();
+        }
+        return Err(
+            "TUN Mode intercepts direct TCP pings as ~2 ms. Active server ping refreshed; disconnect TUN to ping all."
+                .into(),
+        );
+    }
 
     let results = tauri::async_runtime::spawn_blocking(move || {
         let handles: Vec<_> = targets
@@ -267,6 +453,11 @@ async fn ping_all(state: State<'_, SharedState>) -> Result<BackendSnapshot, Stri
     .map_err(|e| e.to_string())?;
 
     let mut inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
+    for p in &mut inner.config.profiles {
+        if is_info_node(&p.name, &p.server) {
+            p.ping_ms = None;
+        }
+    }
     for (idx, ms) in results {
         if let Some(p) = inner.config.profiles.get_mut(idx) {
             p.ping_ms = ms;
@@ -292,6 +483,7 @@ async fn connect(index: usize, state: State<'_, SharedState>) -> Result<BackendS
         inner.last_error = None;
         inner.error_hint = None;
         inner.real_ping_ms = None;
+        reset_traffic(&mut inner, true);
 
         let mode = inner.config.proxy_mode;
         let port = inner.config.local_port;
@@ -308,7 +500,7 @@ async fn connect(index: usize, state: State<'_, SharedState>) -> Result<BackendS
 
         inner.connected_at = Some(Instant::now());
         inner.status = "Verifying tunnel...".into();
-        (port, profile.name)
+        (port, clean_display_name(&profile.name))
     };
 
     let probe_res = tauri::async_runtime::spawn_blocking(move || {
@@ -390,6 +582,7 @@ async fn connect(index: usize, state: State<'_, SharedState>) -> Result<BackendS
             inner.core.stop();
             inner.connected_at = None;
             inner.real_ping_ms = None;
+            reset_traffic(&mut inner, false);
             inner.last_error = Some(raw_err.clone());
             inner.error_hint = Some(explain_error(&raw_err));
             inner.status = "Connection failed".into();
@@ -406,6 +599,7 @@ fn disconnect(state: State<'_, SharedState>) -> Result<BackendSnapshot, String> 
     inner.core.clear_last_error();
     inner.connected_at = None;
     inner.real_ping_ms = None;
+    reset_traffic(&mut inner, false);
     inner.last_error = None;
     inner.error_hint = None;
     inner.status = "Disconnected".into();
@@ -437,7 +631,7 @@ fn delete_server(index: usize, state: State<'_, SharedState>) -> Result<BackendS
     if index < inner.config.profiles.len() {
         inner.config.profiles.remove(index);
         if inner.config.selected_index == Some(index) {
-            inner.config.selected_index = None;
+            inner.config.selected_index = first_real_server_index(&inner.config);
         } else if let Some(sel) = inner.config.selected_index {
             if sel > index {
                 inner.config.selected_index = Some(sel - 1);
@@ -454,6 +648,7 @@ fn clear_servers(state: State<'_, SharedState>) -> Result<BackendSnapshot, Strin
     inner.core.stop();
     inner.connected_at = None;
     inner.real_ping_ms = None;
+    reset_traffic(&mut inner, true);
     inner.config.profiles.clear();
     inner.config.selected_index = None;
     inner.config.save();
@@ -470,11 +665,7 @@ fn remove_sub(url: String, state: State<'_, SharedState>) -> Result<BackendSnaps
         .config
         .profiles
         .retain(|p| p.sub_url.as_deref() != Some(url.as_str()));
-    inner.config.selected_index = if inner.config.profiles.is_empty() {
-        None
-    } else {
-        Some(0)
-    };
+    inner.config.selected_index = first_real_server_index(&inner.config);
     inner.config.save();
     Ok(snapshot(&mut inner))
 }
@@ -482,15 +673,14 @@ fn remove_sub(url: String, state: State<'_, SharedState>) -> Result<BackendSnaps
 #[tauri::command]
 fn sort_by_ping(state: State<'_, SharedState>) -> Result<BackendSnapshot, String> {
     let mut inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
-    inner
-        .config
-        .profiles
-        .sort_by_key(|p| p.ping_ms.unwrap_or(u32::MAX));
-    inner.config.selected_index = if inner.config.profiles.is_empty() {
-        None
-    } else {
-        Some(0)
-    };
+    inner.config.profiles.sort_by_key(|p| {
+        if is_info_node(&p.name, &p.server) {
+            (1u8, u32::MAX)
+        } else {
+            (0u8, p.ping_ms.unwrap_or(u32::MAX))
+        }
+    });
+    inner.config.selected_index = first_real_server_index(&inner.config);
     inner.config.save();
     Ok(snapshot(&mut inner))
 }
@@ -572,7 +762,6 @@ fn clear_logs(state: State<'_, SharedState>) -> Result<BackendSnapshot, String> 
 fn main() {
     #[cfg(target_os = "windows")]
     {
-        // Keep disk cache enabled so reopening WebView2 from System Tray is instant
         if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGS").is_none() {
             let args = "--js-flags=--max-old-space-size=64 --renderer-process-limit=1 --disable-background-networking --disable-sync --disable-extensions --disable-default-apps --disable-component-update --no-first-run --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints";
             std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGS", args);
@@ -592,6 +781,13 @@ fn main() {
         last_error: None,
         error_hint: None,
         real_ping_ms: None,
+        networks: Networks::new_with_refreshed_list(),
+        last_traffic_at: None,
+        last_tun_seen: false,
+        down_bps: 0,
+        up_bps: 0,
+        session_down: 0,
+        session_up: 0,
     }));
 
     let quitting = Arc::new(AtomicBool::new(false));
@@ -624,6 +820,7 @@ fn main() {
                             inner.core.clear_last_error();
                             inner.connected_at = None;
                             inner.real_ping_ms = None;
+                            reset_traffic(&mut inner, false);
                             inner.status = "Disconnected".into();
                         }
                     }
@@ -655,6 +852,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
+            get_traffic,
             import_link,
             update_subs,
             ping_all,
@@ -678,7 +876,6 @@ fn main() {
 
     app.run(move |_app_handle, event| match event {
         RunEvent::ExitRequested { api, .. } => {
-            // Keep Carbon + sing-box alive in System Tray (~20MB RAM) after WebView2 is destroyed
             if !quitting_for_run.load(Ordering::SeqCst) {
                 api.prevent_exit();
             }

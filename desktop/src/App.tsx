@@ -23,14 +23,17 @@ import {
   CopyIcon,
   DeleteIcon,
   HomeIcon,
+  InfoIcon,
   LinkIcon,
   MoreVerticalIcon,
   PowerIcon,
   QrCodeIcon,
   RefreshIcon,
+  SearchIcon,
   SlidersIcon,
   ZapIcon,
 } from '@/Icons'
+
 const QrScannerModal = lazy(() =>
   import('@/QrScannerModal').then((m) => ({ default: m.QrScannerModal })),
 )
@@ -84,12 +87,20 @@ interface BackendState {
   logs: string[]
 }
 
+interface TrafficSnapshot {
+  down_bps: number
+  up_bps: number
+  session_down: number
+  session_up: number
+}
+
 interface ServerGroup {
   key: string
   subUrl: string | null
   title: string
   info?: SubInfo
   bestPing: number | null
+  infoNotices: string[]
   items: { profile: Profile; index: number }[]
 }
 
@@ -112,6 +123,87 @@ const DEFAULT_STATE: BackendState = {
   last_error: null,
   error_hint: null,
   logs: [],
+}
+
+function applyDomTheme(mode: ThemeMode) {
+  const root = document.documentElement
+  const body = document.body
+  const isDark = mode !== 'Light'
+  const bg = mode === 'PitchBlack' ? '#070709' : mode === 'Dark' ? '#16171b' : '#f4f5f7'
+
+  root.classList.toggle('dark', isDark)
+  root.classList.toggle('pitch-black', mode === 'PitchBlack')
+  root.style.colorScheme = isDark ? 'dark' : 'light'
+  root.style.backgroundColor = bg
+  body.style.backgroundColor = bg
+  try {
+    localStorage.setItem('carbon_theme', mode)
+  } catch {}
+}
+
+function formatUptime(secs: number): string {
+  const h = Math.floor(secs / 3600)
+  const m = Math.floor((secs % 3600) / 60)
+  const s = secs % 60
+  return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':')
+}
+
+function formatBytes(bytes: number): string {
+  const gb = 1024 * 1024 * 1024
+  const mb = 1024 * 1024
+  const kb = 1024
+  if (bytes >= gb) return `${(bytes / gb).toFixed(2)} GB`
+  if (bytes >= mb) return `${(bytes / mb).toFixed(1)} MB`
+  if (bytes >= kb) return `${Math.round(bytes / kb)} KB`
+  return `${bytes} B`
+}
+
+function formatSpeed(bps: number): string {
+  const mb = 1024 * 1024
+  const kb = 1024
+  if (bps >= mb) return `${(bps / mb).toFixed(2)} MB/s`
+  if (bps >= kb) return `${(bps / kb).toFixed(1)} KB/s`
+  return `${bps} B/s`
+}
+
+function formatExpire(expire: number): string | null {
+  if (!expire) return null
+  const now = Math.floor(Date.now() / 1000)
+  if (expire <= now) return 'Expired'
+  const days = Math.floor((expire - now) / 86400)
+  return days === 0 ? '< 1d' : `${days}d left`
+}
+
+function cleanName(name: string): string {
+  return name.replace(/[\u{1F1E6}-\u{1F1FF}\uFE0F]/gu, '').trim() || name
+}
+
+function isInfoProfile(p: Profile): boolean {
+  const host = (p.server || '').trim().toLowerCase()
+  if (host === '127.0.0.1' || host === '0.0.0.0' || host === 'localhost') return true
+  const name = p.name || ''
+  if (/[⏳📅📊]/.test(name)) return true
+  if (/\b\d+(?:\.\d+)?\s*(?:gb|mb|tb)\b/i.test(name)) return true
+  if (/(?:∞\s*d|expire|remaining|traffic|انقضا|حجم|باقی.?مانده)/i.test(name)) return true
+  return false
+}
+
+function subDisplayName(url: string, info?: SubInfo): string {
+  if (info?.title?.trim()) return info.title.trim()
+  try {
+    return new URL(url).hostname
+  } catch {
+    return 'Subscription'
+  }
+}
+
+function pingColorCls(ms: number | null): string {
+  if (ms === null) return ''
+  return ms < 200
+    ? 'text-emerald-600 dark:text-emerald-400'
+    : ms < 550
+      ? 'text-amber-500 dark:text-amber-400'
+      : 'text-rose-500 dark:text-rose-400'
 }
 
 function UptimeText({
@@ -145,61 +237,133 @@ function UptimeText({
   )
 }
 
-function applyDomTheme(mode: ThemeMode) {
-  const root = document.documentElement
-  const body = document.body
-  const isDark = mode !== 'Light'
-  const bg = mode === 'PitchBlack' ? '#070709' : mode === 'Dark' ? '#16171b' : '#f4f5f7'
+function LiveTrafficCard({
+  running,
+  isDark,
+  theme,
+  proxyMode,
+  bypassIran,
+  panelCls,
+  subtleBorder,
+  mutedText,
+  onModeChange,
+  onBypassChange,
+}: {
+  running: boolean
+  isDark: boolean
+  theme: ThemeMode
+  proxyMode: ProxyMode
+  bypassIran: boolean
+  panelCls: string
+  subtleBorder: string
+  mutedText: string
+  onModeChange: (mode: string) => void
+  onBypassChange: (checked: boolean) => void
+}) {
+  const [traffic, setTraffic] = useState<TrafficSnapshot>({
+    down_bps: 0,
+    up_bps: 0,
+    session_down: 0,
+    session_up: 0,
+  })
 
-  root.classList.toggle('dark', isDark)
-  root.classList.toggle('pitch-black', mode === 'PitchBlack')
-  root.style.colorScheme = isDark ? 'dark' : 'light'
-  root.style.backgroundColor = bg
-  body.style.backgroundColor = bg
-  try { localStorage.setItem('carbon_theme', mode) } catch {}
-}
+  useEffect(() => {
+    if (!running) {
+      setTraffic((prev) => ({ ...prev, down_bps: 0, up_bps: 0 }))
+      return
+    }
+    let cancelled = false
+    const poll = async () => {
+      if (document.hidden) return
+      try {
+        const snap = await invoke<TrafficSnapshot>('get_traffic')
+        if (!cancelled) setTraffic(snap)
+      } catch {}
+    }
+    void poll()
+    const id = window.setInterval(() => {
+      void poll()
+    }, 1000)
+    return () => {
+      cancelled = true
+      window.clearInterval(id)
+    }
+  }, [running])
 
-function formatUptime(secs: number): string {
-  const h = Math.floor(secs / 3600)
-  const m = Math.floor((secs % 3600) / 60)
-  const s = secs % 60
-  return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':')
-}
+  const statBoxCls = isDark
+    ? 'bg-white/[0.04] border-white/[0.08]'
+    : 'bg-black/[0.025] border-black/[0.06]'
 
-function formatBytes(bytes: number): string {
-  const gb = 1024 * 1024 * 1024
-  const mb = 1024 * 1024
-  return bytes >= gb ? `${(bytes / gb).toFixed(2)} GB` : `${(bytes / mb).toFixed(1)} MB`
-}
+  return (
+    <section className={`flex flex-col gap-3 rounded-2xl border p-3.5 ${panelCls}`}>
+      {/* Live Download / Upload Speed */}
+      <div className="grid grid-cols-2 gap-2">
+        <div className={`flex flex-col gap-0.5 rounded-xl border px-3 py-2 ${statBoxCls}`}>
+          <span className={`flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider ${mutedText}`}>
+            <ArrowDownIcon className="size-3 text-emerald-500" />
+            Download
+          </span>
+          <span className="font-mono text-sm font-semibold tabular-nums">
+            {running ? formatSpeed(traffic.down_bps) : '0 B/s'}
+          </span>
+          <span className={`font-mono text-[10px] tabular-nums ${mutedText}`}>
+            {formatBytes(traffic.session_down)}
+          </span>
+        </div>
 
-function formatExpire(expire: number): string | null {
-  if (!expire) return null
-  const now = Math.floor(Date.now() / 1000)
-  if (expire <= now) return 'Expired'
-  const days = Math.floor((expire - now) / 86400)
-  return days === 0 ? '< 1d' : `${days}d left`
-}
+        <div className={`flex flex-col gap-0.5 rounded-xl border px-3 py-2 ${statBoxCls}`}>
+          <span className={`flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider ${mutedText}`}>
+            <ArrowUpIcon className="size-3 text-sky-500" />
+            Upload
+          </span>
+          <span className="font-mono text-sm font-semibold tabular-nums">
+            {running ? formatSpeed(traffic.up_bps) : '0 B/s'}
+          </span>
+          <span className={`font-mono text-[10px] tabular-nums ${mutedText}`}>
+            {formatBytes(traffic.session_up)}
+          </span>
+        </div>
+      </div>
 
-function cleanName(name: string): string {
-  return name.replace(/[\u{1F1E6}-\u{1F1FF}\uFE0F]/gu, '').trim() || name
-}
+      {/* Quick Routing Mode + Direct .ir Bypass */}
+      <div className={`flex flex-col gap-2.5 border-t pt-3 ${subtleBorder}`}>
+        <div className="flex items-center justify-between gap-2">
+          <span className={`text-xs font-medium ${mutedText}`}>Routing</span>
+          <GlassTabs
+            key={`quick-mode-${theme}`}
+            aria-label="Quick routing mode"
+            size="sm"
+            value={proxyMode}
+            onValueChange={onModeChange}
+            options={[
+              { value: 'SystemProxy', label: 'System' },
+              { value: 'Tun', label: 'TUN' },
+              { value: 'LocalOnly', label: 'Local' },
+            ]}
+          />
+        </div>
 
-function subDisplayName(url: string, info?: SubInfo): string {
-  if (info?.title?.trim()) return info.title.trim()
-  try {
-    return new URL(url).hostname
-  } catch {
-    return 'Subscription'
-  }
-}
-
-function pingColorCls(ms: number | null): string {
-  if (ms === null) return ''
-  return ms < 200
-    ? 'text-emerald-600 dark:text-emerald-400'
-    : ms < 550
-      ? 'text-amber-500 dark:text-amber-400'
-      : 'text-rose-500 dark:text-rose-400'
+        <div className="flex items-center justify-between gap-2">
+          <span className={`text-xs font-medium ${mutedText}`}>Bypass .ir &amp; LAN</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={bypassIran}
+            onClick={() => onBypassChange(!bypassIran)}
+            className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+              bypassIran
+                ? 'bg-emerald-500/15 text-emerald-600 ring-1 ring-emerald-500/35 dark:text-emerald-400'
+                : isDark
+                  ? 'bg-white/[0.06] text-neutral-400 hover:bg-white/[0.1]'
+                  : 'bg-black/[0.05] text-neutral-500 hover:bg-black/[0.08]'
+            }`}
+          >
+            {bypassIran ? 'Direct On' : 'Off'}
+          </button>
+        </div>
+      </div>
+    </section>
+  )
 }
 
 function loadCachedState(): BackendState {
@@ -220,6 +384,8 @@ export default function App() {
   const [view, setView] = useState<'home' | 'settings'>('home')
   const [importText, setImportText] = useState('')
   const [bypassInput, setBypassInput] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [connecting, setConnecting] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -236,7 +402,9 @@ export default function App() {
       const next = await invoke<BackendState>('get_state')
       applyDomTheme(next.config.theme)
       setState(next)
-      try { localStorage.setItem('carbon_boot_cache', JSON.stringify(next.config)) } catch {}
+      try {
+        localStorage.setItem('carbon_boot_cache', JSON.stringify(next.config))
+      } catch {}
     } catch {
       // ignore boot errors
     }
@@ -291,7 +459,6 @@ export default function App() {
     }
   }, [view, state.last_error])
 
-  // بستن منوی سه‌نقطه با کلیک بیرون یا Escape
   useEffect(() => {
     if (!menuOpen) return
     const handlePointerDown = (e: MouseEvent) => {
@@ -335,7 +502,6 @@ export default function App() {
     [busy],
   )
 
-  // پیست هوشمند سراسری (Ctrl+V در هر جای صفحه -> ایمپورت مستقیم لینک یا اسکرین‌شات QR)
   useEffect(() => {
     const onGlobalPaste = (e: ClipboardEvent) => {
       if (qrOpen) return
@@ -350,13 +516,15 @@ export default function App() {
             const blob = item.getAsFile()
             if (blob) {
               e.preventDefault()
-              void import('@/QrScannerModal').then(({ decodeQrFromBlob }) => decodeQrFromBlob(blob)).then((decoded) => {
-                if (decoded) {
-                  void importRawValue(decoded, 'QR Paste')
-                } else {
-                  toast.warning('No QR code found in pasted image')
-                }
-              })
+              void import('@/QrScannerModal')
+                .then(({ decodeQrFromBlob }) => decodeQrFromBlob(blob))
+                .then((decoded) => {
+                  if (decoded) {
+                    void importRawValue(decoded, 'QR Paste')
+                  } else {
+                    toast.warning('No QR code found in pasted image')
+                  }
+                })
               return
             }
           }
@@ -412,13 +580,16 @@ export default function App() {
       ? state.config.profiles[state.config.selected_index] ?? null
       : null
 
-  const serverGroups = useMemo<ServerGroup[]>(() => {
+  const normalizedQuery = searchQuery.trim().toLowerCase()
+
+  const { serverGroups, totalRealServers } = useMemo(() => {
     const infoMap = new Map<string, SubInfo>()
     for (const s of state.config.sub_infos) {
       infoMap.set(s.url, s)
     }
 
     const byKey = new Map<string, ServerGroup>()
+    const rawItemsByKey = new Map<string, { profile: Profile; index: number }[]>()
     const order: string[] = []
 
     const ensureGroup = (subUrl: string | null) => {
@@ -432,9 +603,11 @@ export default function App() {
           title: subUrl ? subDisplayName(subUrl, info) : 'Manual Servers',
           info,
           bestPing: null,
+          infoNotices: [],
           items: [],
         }
         byKey.set(key, g)
+        rawItemsByKey.set(key, [])
         order.push(key)
       }
       return g
@@ -446,14 +619,46 @@ export default function App() {
 
     state.config.profiles.forEach((profile, index) => {
       const g = ensureGroup(profile.sub_url ?? null)
-      g.items.push({ profile, index })
-      if (profile.ping_ms !== null) {
-        g.bestPing = g.bestPing === null ? profile.ping_ms : Math.min(g.bestPing, profile.ping_ms)
-      }
+      rawItemsByKey.get(g.key)!.push({ profile, index })
     })
 
-    return order.map((k) => byKey.get(k)!).filter((g) => g.items.length > 0)
-  }, [state.config.profiles, state.config.subscriptions, state.config.sub_infos])
+    let totalReal = 0
+    const groups: ServerGroup[] = []
+
+    for (const key of order) {
+      const g = byKey.get(key)!
+      const rawItems = rawItemsByKey.get(key) ?? []
+      if (rawItems.length === 0) continue
+
+      const realItems = rawItems.filter((it) => !isInfoProfile(it.profile))
+      const noticeItems =
+        realItems.length > 0 ? rawItems.filter((it) => isInfoProfile(it.profile)) : []
+      const effectiveItems = realItems.length > 0 ? realItems : rawItems
+
+      g.infoNotices = noticeItems.map((it) => cleanName(it.profile.name))
+
+      const filtered = normalizedQuery
+        ? effectiveItems.filter(({ profile: p }) => {
+            const hay = `${p.name} ${p.protocol} ${p.country} ${p.server}`.toLowerCase()
+            return hay.includes(normalizedQuery)
+          })
+        : effectiveItems
+
+      if (normalizedQuery && filtered.length === 0) continue
+
+      g.items = filtered
+      totalReal += filtered.length
+
+      for (const { profile } of filtered) {
+        if (profile.ping_ms !== null) {
+          g.bestPing = g.bestPing === null ? profile.ping_ms : Math.min(g.bestPing, profile.ping_ms)
+        }
+      }
+      groups.push(g)
+    }
+
+    return { serverGroups: groups, totalRealServers: totalReal }
+  }, [state.config.profiles, state.config.subscriptions, state.config.sub_infos, normalizedQuery])
 
   const selectedGroupKey = useMemo(() => {
     if (selected) {
@@ -463,6 +668,7 @@ export default function App() {
   }, [selected, serverGroups])
 
   const isGroupOpen = (key: string): boolean => {
+    if (normalizedQuery) return true
     if (key in collapsedGroups) return !collapsedGroups[key]
     if (serverGroups.length <= 1) return true
     return key === selectedGroupKey
@@ -559,7 +765,8 @@ export default function App() {
       setState(next)
       toast.info('Ping test complete')
     } catch (err) {
-      toast.error(String(err))
+      void syncState()
+      toast.warning(String(err))
     } finally {
       setPinging(false)
     }
@@ -771,6 +978,7 @@ export default function App() {
       <div
         className={`relative isolate grid h-dvh grid-rows-[auto_minmax(0,1fr)] overflow-hidden ${bgPage}`}
       >
+        {/* Lightweight CSS Grid Background */}
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0 -z-10 opacity-45"
@@ -786,217 +994,217 @@ export default function App() {
           }}
         />
 
-        {/* Sticky Frosted Glass Header with Liquid Glass 3-Dot Menu */}
-        <header
-          className={`relative z-30 flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-3 py-2 sm:px-5 ${headerBg} ${subtleBorder}`}
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              className={`size-2.5 shrink-0 rounded-full ${
-                connecting
-                  ? 'animate-pulse bg-amber-400'
-                  : state.running
-                    ? 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.75)]'
-                    : state.last_error
-                      ? 'bg-rose-500'
-                      : 'bg-neutral-500/60'
-              }`}
-            />
-            <span className="truncate text-sm font-semibold tracking-tight">Carbon</span>
-            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.18</span>
-          </div>
+        {/* Symmetrical Frosted Glass Header aligned with workspace */}
+        <header className={`relative z-30 shrink-0 border-b px-3 py-2 sm:px-5 ${headerBg} ${subtleBorder}`}>
+          <div className="mx-auto flex min-h-10 w-full max-w-[1040px] items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className={`size-2.5 shrink-0 rounded-full ${
+                  connecting
+                    ? 'animate-pulse bg-amber-400'
+                    : state.running
+                      ? 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.75)]'
+                      : state.last_error
+                        ? 'bg-rose-500'
+                        : 'bg-neutral-500/60'
+                }`}
+              />
+              <span className="truncate text-sm font-semibold tracking-tight">Carbon</span>
+              <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.19</span>
+            </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            <GlassTabs
-              key={`nav-${theme}`}
-              aria-label="Navigation"
-              size="sm"
-              value={view}
-              onValueChange={(v) => {
-                setView(v as 'home' | 'settings')
-                setScrolledDown(false)
-                mainScrollRef.current?.scrollTo({ top: 0 })
-              }}
-              options={[
-                { value: 'home', label: 'Home', icon: <HomeIcon /> },
-                { value: 'settings', label: 'Settings', icon: <SlidersIcon /> },
-              ]}
-            />
-
-            {/* 3-Dot Liquid Glass Menu matching header pills */}
-            <div ref={menuRef} className="relative shrink-0">
-              <GlassButton
-                key={`more-btn-${theme}`}
+            <div className="flex shrink-0 items-center gap-1.5">
+              <GlassTabs
+                key={`nav-${theme}`}
+                aria-label="Navigation"
                 size="sm"
-                material="clear"
-                pull={false}
-                aria-label="More actions"
-                aria-expanded={menuOpen}
-                onClick={() => setMenuOpen((o) => !o)}
-                style={{ width: 32, height: 32, borderRadius: 9999, padding: 0 }}
-                className="flex items-center justify-center"
-              >
-                <MoreVerticalIcon className="size-4" />
-              </GlassButton>
+                value={view}
+                onValueChange={(v) => {
+                  setView(v as 'home' | 'settings')
+                  setScrolledDown(false)
+                  mainScrollRef.current?.scrollTo({ top: 0 })
+                }}
+                options={[
+                  { value: 'home', label: 'Home', icon: <HomeIcon /> },
+                  { value: 'settings', label: 'Settings', icon: <SlidersIcon /> },
+                ]}
+              />
 
-              {menuOpen && (
-                <div
-                  role="menu"
-                  className={`absolute top-11 right-0 z-50 w-64 overflow-hidden rounded-3xl border p-2 backdrop-blur-2xl backdrop-saturate-150 ${popoverCls}`}
+              {/* 3-Dot Liquid Glass Menu */}
+              <div ref={menuRef} className="relative shrink-0">
+                <GlassButton
+                  key={`more-btn-${theme}`}
+                  size="sm"
+                  material="clear"
+                  pull={false}
+                  aria-label="More actions"
+                  aria-expanded={menuOpen}
+                  onClick={() => setMenuOpen((o) => !o)}
+                  style={{ width: 32, height: 32, borderRadius: 9999, padding: 0 }}
+                  className="flex items-center justify-center"
                 >
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-white/45 to-transparent"
-                  />
+                  <MoreVerticalIcon className="size-4" />
+                </GlassButton>
 
-                  <div className="flex flex-col gap-0.5">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => void handlePasteFromClipboard()}
-                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${menuItemCls}`}
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <span className="flex size-6 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-500">
-                          <ClipboardIcon className="size-3.5" />
-                        </span>
-                        Paste &amp; Import
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
-                          isDark ? 'bg-white/[0.08] text-neutral-300' : 'bg-black/[0.05] text-neutral-600'
-                        }`}
-                      >
-                        Ctrl+V
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMenuOpen(false)
-                        setQrOpen(true)
-                      }}
-                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${menuItemCls}`}
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <span className="flex size-6 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-500">
-                          <QrCodeIcon className="size-3.5" />
-                        </span>
-                        Scan QR Code
-                      </span>
-                      <span className={`text-[10px] ${mutedText}`}>Cam / Img</span>
-                    </button>
-                  </div>
-
-                  <div className={`my-1.5 border-t ${subtleBorder}`} />
-
-                  <div className="flex flex-col gap-0.5">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={busy || state.config.subscriptions.length === 0}
-                      onClick={() => void handleUpdateSubs()}
-                      className={`flex w-full cursor-pointer items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
-                    >
-                      <span
-                        className={`flex size-6 items-center justify-center rounded-full ${
-                          isDark ? 'bg-white/[0.07]' : 'bg-black/[0.05]'
-                        }`}
-                      >
-                        <RefreshIcon className="size-3.5 opacity-85" />
-                      </span>
-                      Update Subscriptions
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={pinging || state.config.profiles.length === 0}
-                      onClick={() => void handlePingAll()}
-                      className={`flex w-full cursor-pointer items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
-                    >
-                      <span
-                        className={`flex size-6 items-center justify-center rounded-full ${
-                          isDark ? 'bg-white/[0.07]' : 'bg-black/[0.05]'
-                        }`}
-                      >
-                        <ZapIcon className="size-3.5 opacity-85" />
-                      </span>
-                      Ping All Servers
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={state.config.profiles.length < 2}
-                      onClick={() => void handleSortPing()}
-                      className={`flex w-full cursor-pointer items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
-                    >
-                      <span
-                        className={`flex size-6 items-center justify-center rounded-full ${
-                          isDark ? 'bg-white/[0.07]' : 'bg-black/[0.05]'
-                        }`}
-                      >
-                        <ArrowDownIcon className="size-3.5 opacity-85" />
-                      </span>
-                      Sort by Lowest Ping
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={!selected}
-                      onClick={() => void handleCopySelectedUri()}
-                      className={`flex w-full cursor-pointer items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
-                    >
-                      <span
-                        className={`flex size-6 items-center justify-center rounded-full ${
-                          isDark ? 'bg-white/[0.07]' : 'bg-black/[0.05]'
-                        }`}
-                      >
-                        <CopyIcon className="size-3.5 opacity-85" />
-                      </span>
-                      Copy Selected Config
-                    </button>
-                  </div>
-
-                  <div className={`my-1.5 border-t ${subtleBorder}`} />
-
-                  <div className="flex flex-col items-center gap-1.5 px-1 pt-0.5 pb-1">
-                    <span className={`self-start px-2 text-[10px] font-medium uppercase tracking-wider ${mutedText}`}>
-                      Routing Mode
-                    </span>
-                    <GlassTabs
-                      key={`menu-mode-${theme}`}
-                      aria-label="Quick routing mode"
-                      size="sm"
-                      value={state.config.proxy_mode}
-                      onValueChange={(v) => {
-                        void handleModeChange(v)
-                        setMenuOpen(false)
-                      }}
-                      options={[
-                        { value: 'SystemProxy', label: 'System' },
-                        { value: 'Tun', label: 'TUN' },
-                        { value: 'LocalOnly', label: 'Local' },
-                      ]}
+                {menuOpen && (
+                  <div
+                    role="menu"
+                    className={`absolute top-11 right-0 z-50 w-64 overflow-hidden rounded-3xl border p-2 backdrop-blur-2xl backdrop-saturate-150 ${popoverCls}`}
+                  >
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-white/45 to-transparent"
                     />
+
+                    <div className="flex flex-col gap-0.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void handlePasteFromClipboard()}
+                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${menuItemCls}`}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <span className="flex size-6 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-500">
+                            <ClipboardIcon className="size-3.5" />
+                          </span>
+                          Paste &amp; Import
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                            isDark ? 'bg-white/[0.08] text-neutral-300' : 'bg-black/[0.05] text-neutral-600'
+                          }`}
+                        >
+                          Ctrl+V
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false)
+                          setQrOpen(true)
+                        }}
+                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${menuItemCls}`}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <span className="flex size-6 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-500">
+                            <QrCodeIcon className="size-3.5" />
+                          </span>
+                          Scan QR Code
+                        </span>
+                        <span className={`text-[10px] ${mutedText}`}>Cam / Img</span>
+                      </button>
+                    </div>
+
+                    <div className={`my-1.5 border-t ${subtleBorder}`} />
+
+                    <div className="flex flex-col gap-0.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={busy || state.config.subscriptions.length === 0}
+                        onClick={() => void handleUpdateSubs()}
+                        className={`flex w-full cursor-pointer items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
+                      >
+                        <span
+                          className={`flex size-6 items-center justify-center rounded-full ${
+                            isDark ? 'bg-white/[0.07]' : 'bg-black/[0.05]'
+                          }`}
+                        >
+                          <RefreshIcon className="size-3.5 opacity-85" />
+                        </span>
+                        Update Subscriptions
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={pinging || state.config.profiles.length === 0}
+                        onClick={() => void handlePingAll()}
+                        className={`flex w-full cursor-pointer items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
+                      >
+                        <span
+                          className={`flex size-6 items-center justify-center rounded-full ${
+                            isDark ? 'bg-white/[0.07]' : 'bg-black/[0.05]'
+                          }`}
+                        >
+                          <ZapIcon className="size-3.5 opacity-85" />
+                        </span>
+                        Ping All Servers
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={state.config.profiles.length < 2}
+                        onClick={() => void handleSortPing()}
+                        className={`flex w-full cursor-pointer items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
+                      >
+                        <span
+                          className={`flex size-6 items-center justify-center rounded-full ${
+                            isDark ? 'bg-white/[0.07]' : 'bg-black/[0.05]'
+                          }`}
+                        >
+                          <ArrowDownIcon className="size-3.5 opacity-85" />
+                        </span>
+                        Sort by Lowest Ping
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={!selected}
+                        onClick={() => void handleCopySelectedUri()}
+                        className={`flex w-full cursor-pointer items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${menuItemCls}`}
+                      >
+                        <span
+                          className={`flex size-6 items-center justify-center rounded-full ${
+                            isDark ? 'bg-white/[0.07]' : 'bg-black/[0.05]'
+                          }`}
+                        >
+                          <CopyIcon className="size-3.5 opacity-85" />
+                        </span>
+                        Copy Selected Config
+                      </button>
+                    </div>
+
+                    <div className={`my-1.5 border-t ${subtleBorder}`} />
+
+                    <div className="flex flex-col items-center gap-1.5 px-1 pt-0.5 pb-1">
+                      <span className={`self-start px-2 text-[10px] font-medium uppercase tracking-wider ${mutedText}`}>
+                        Routing Mode
+                      </span>
+                      <GlassTabs
+                        key={`menu-mode-${theme}`}
+                        aria-label="Quick routing mode"
+                        size="sm"
+                        value={state.config.proxy_mode}
+                        onValueChange={(v) => {
+                          void handleModeChange(v)
+                          setMenuOpen(false)
+                        }}
+                        options={[
+                          { value: 'SystemProxy', label: 'System' },
+                          { value: 'Tun', label: 'TUN' },
+                          { value: 'LocalOnly', label: 'Local' },
+                        ]}
+                      />
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           </div>
         </header>
 
-        {/* Scrollable Workspace with Floating Liquid Glass Mini-Bar on Scroll */}
+        {/* Scrollable Workspace */}
         <div
           ref={mainScrollRef}
           onScroll={handleMainScroll}
-          className="relative min-h-0 overflow-y-auto scroll-smooth px-3 py-3 sm:px-5 sm:py-4"
+          className="relative min-h-0 overflow-x-hidden overflow-y-auto scroll-smooth px-3 py-3 sm:px-5 sm:py-4"
         >
-          {/* Floating Liquid Glass Mini-Bar — glides down when user scrolls past the Connect Orb */}
+          {/* Floating Liquid Glass Mini-Bar on narrow screens */}
           {view === 'home' && (
             <div
               className={`sticky top-0 z-20 mx-auto max-w-[580px] transition-all duration-300 md:hidden ${
@@ -1023,11 +1231,17 @@ export default function App() {
                         state.running ? 'text-emerald-500' : mutedText
                       }`}
                     >
-                      {connecting
-                        ? 'Connecting...'
-                        : state.running && state.connected_secs !== null
-                          ? <UptimeText running={state.running} baseSecs={state.connected_secs} pingMs={state.real_ping_ms} />
-                          : modeLabel}
+                      {connecting ? (
+                        'Connecting...'
+                      ) : state.running && state.connected_secs !== null ? (
+                        <UptimeText
+                          running={state.running}
+                          baseSecs={state.connected_secs}
+                          pingMs={state.real_ping_ms}
+                        />
+                      ) : (
+                        modeLabel
+                      )}
                     </p>
                   </div>
                 </div>
@@ -1065,9 +1279,9 @@ export default function App() {
           )}
 
           {view === 'home' ? (
-            <div className="mx-auto grid w-full max-w-[580px] grid-cols-1 gap-3.5 pb-6 md:h-full md:max-w-[1040px] md:grid-cols-[340px_minmax(0,1fr)] md:gap-4 md:pb-0 lg:grid-cols-[365px_minmax(0,1fr)]">
-              {/* Left Column: Connect Orb + Quick Import / QR / Paste */}
-              <div className="flex flex-col gap-3 md:sticky md:top-0 md:max-h-[calc(100dvh-5.5rem)] md:overflow-y-auto md:pr-0.5">
+            <div className="mx-auto grid w-full max-w-[580px] grid-cols-1 gap-3.5 pb-6 md:h-full md:max-w-[1040px] md:grid-cols-[345px_minmax(0,1fr)] md:gap-5 md:pb-0 lg:grid-cols-[370px_minmax(0,1fr)]">
+              {/* Left Column: Orb + Import + Live Traffic & Quick Routing (overflow-x-hidden fixes horizontal scrollbar) */}
+              <div className="flex flex-col gap-3 overflow-x-hidden px-0.5 md:sticky md:top-0 md:max-h-[calc(100dvh-5.5rem)] md:overflow-y-auto">
                 {/* Circular Liquid Glass Connect Orb Card */}
                 <section
                   className={`relative flex flex-col items-center gap-3.5 overflow-hidden rounded-2xl border px-4 py-5 ${panelCls}`}
@@ -1240,7 +1454,7 @@ export default function App() {
                   </section>
                 )}
 
-                {/* Import Bar + Quick Paste & QR Glass Buttons */}
+                {/* Import Bar + Quick Paste & QR */}
                 <form onSubmit={handleImportSubmit} className="flex w-full items-center gap-2 p-0.5">
                   <div className="min-w-0 flex-1">
                     <GlassInput
@@ -1288,24 +1502,38 @@ export default function App() {
                   )}
                 </form>
 
+                {/* Live Traffic & Quick Routing Card (fills left column cleanly) */}
+                <LiveTrafficCard
+                  running={state.running}
+                  isDark={isDark}
+                  theme={theme}
+                  proxyMode={state.config.proxy_mode}
+                  bypassIran={state.config.bypass_iran}
+                  panelCls={panelCls}
+                  subtleBorder={subtleBorder}
+                  mutedText={mutedText}
+                  onModeChange={(m) => void handleModeChange(m)}
+                  onBypassChange={(c) => void handleBypassChange(c)}
+                />
+
                 <div
-                  className={`hidden items-center justify-between px-1 text-xs md:mt-auto md:flex ${mutedText}`}
+                  className={`hidden items-center justify-between gap-2 px-1 pb-0.5 text-xs md:mt-auto md:flex ${mutedText}`}
                 >
-                  <span className="truncate">{state.status}</span>
+                  <span className="min-w-0 truncate">{cleanName(state.status)}</span>
                   <span className="shrink-0 font-mono tabular-nums">
                     127.0.0.1:{state.config.local_port}
                   </span>
                 </div>
               </div>
 
-              {/* Right Column: Collapsible Liquid Glass Subscription Summary Groups */}
+              {/* Right Column: Floating Liquid Glass Subscription Cards (no redundant outer box) */}
               <div className="flex min-h-0 flex-col gap-2.5">
                 <div className="flex shrink-0 items-center justify-between gap-2 px-0.5 py-0.5">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className={`truncate text-xs font-medium ${mutedText}`}>
                       {serverGroups.length > 1
-                        ? `${serverGroups.length} Subs · ${state.config.profiles.length} Servers`
-                        : `Servers (${state.config.profiles.length})`}
+                        ? `${serverGroups.length} Subs · ${totalRealServers} Servers`
+                        : `Servers (${totalRealServers})`}
                     </span>
                     {serverGroups.length > 1 && (
                       <GlassButton
@@ -1322,6 +1550,18 @@ export default function App() {
                   </div>
 
                   <GlassButtonGroup key={`srv-act-${theme}`} aria-label="Server actions" size="sm">
+                    <GlassButtonGroupItem
+                      reveal="Search"
+                      disabled={state.config.profiles.length === 0}
+                      onClick={() => {
+                        setSearchOpen((prev) => {
+                          if (prev) setSearchQuery('')
+                          return !prev
+                        })
+                      }}
+                    >
+                      <SearchIcon />
+                    </GlassButtonGroupItem>
                     <GlassButtonGroupItem
                       reveal="Ping"
                       disabled={pinging || state.config.profiles.length === 0}
@@ -1349,213 +1589,243 @@ export default function App() {
                   </GlassButtonGroup>
                 </div>
 
-                <section
-                  className={`flex flex-col rounded-2xl border md:min-h-0 md:flex-1 md:overflow-hidden ${panelCls}`}
-                >
-                  <div className="p-2.5 md:min-h-0 md:flex-1 md:overflow-y-auto">
-                    {serverGroups.length === 0 ? (
-                      <div
-                        className={`flex min-h-36 flex-col items-center justify-center gap-2 px-4 text-center text-xs ${mutedText}`}
-                      >
-                        <p>No servers yet.</p>
-                        <p className="text-[11px]">
-                          Press <span className="font-mono font-semibold">Ctrl+V</span>, tap Paste,
-                          or scan a QR code to get started.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col gap-2.5">
-                        {serverGroups.map((group) => {
-                          const open = isGroupOpen(group.key)
-                          const hasSelected = group.items.some(
-                            (it) => it.index === state.config.selected_index,
-                          )
-                          const info = group.info
-                          const used = info ? info.upload + info.download : 0
-                          const hasQuota = Boolean(info && info.total > 0)
-                          const frac = hasQuota && info ? Math.min(1, used / info.total) : 0
-                          const exp = info ? formatExpire(info.expire) : null
+                {searchOpen && (
+                  <div className="shrink-0 px-0.5">
+                    <GlassInput
+                      key={`srv-search-${theme}`}
+                      size="sm"
+                      aria-label="Filter servers"
+                      placeholder="Filter by country, name, or protocol..."
+                      value={searchQuery}
+                      onValueChange={(val) => setSearchQuery(val)}
+                      start={<SearchIcon />}
+                      className="w-full"
+                    />
+                  </div>
+                )}
 
-                          return (
-                            <div
-                              key={group.key}
-                              className={`relative overflow-hidden rounded-2xl border transition-all ${glassSummaryCardCls}`}
-                            >
-                              <span
-                                aria-hidden
-                                className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent"
-                              />
+                <div className="flex flex-col gap-3 pb-2 md:min-h-0 md:flex-1 md:overflow-y-auto md:pr-0.5">
+                  {serverGroups.length === 0 ? (
+                    <section
+                      className={`flex min-h-40 flex-col items-center justify-center gap-2 rounded-2xl border px-4 text-center text-xs ${panelCls} ${mutedText}`}
+                    >
+                      {normalizedQuery ? (
+                        <p>No servers matching &ldquo;{searchQuery}&rdquo;.</p>
+                      ) : (
+                        <>
+                          <p>No servers yet.</p>
+                          <p className="text-[11px]">
+                            Press <span className="font-mono font-semibold">Ctrl+V</span>, tap Paste,
+                            or scan a QR code to get started.
+                          </p>
+                        </>
+                      )}
+                    </section>
+                  ) : (
+                    serverGroups.map((group) => {
+                      const open = isGroupOpen(group.key)
+                      const hasSelected = group.items.some(
+                        (it) => it.index === state.config.selected_index,
+                      )
+                      const info = group.info
+                      const used = info ? info.upload + info.download : 0
+                      const hasQuota = Boolean(info && info.total > 0)
+                      const frac = hasQuota && info ? Math.min(1, used / info.total) : 0
+                      const exp = info ? formatExpire(info.expire) : null
 
-                              <div
-                                role="button"
-                                tabIndex={0}
-                                aria-expanded={open}
-                                onClick={() => toggleGroup(group.key)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' || e.key === ' ') {
-                                    e.preventDefault()
+                      return (
+                        <div
+                          key={group.key}
+                          className={`relative overflow-hidden rounded-2xl border transition-all ${glassSummaryCardCls}`}
+                        >
+                          <span
+                            aria-hidden
+                            className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent"
+                          />
+
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            aria-expanded={open}
+                            onClick={() => toggleGroup(group.key)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault()
+                                toggleGroup(group.key)
+                              }
+                            }}
+                            className={`flex w-full cursor-pointer flex-col gap-2 px-3 py-2.5 text-left transition-colors ${
+                              isDark ? 'hover:bg-white/[0.04]' : 'hover:bg-white/60'
+                            }`}
+                          >
+                            <div className="flex w-full items-center justify-between gap-2">
+                              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                <GlassButton
+                                  key={`grp-btn-${group.key}-${theme}`}
+                                  size="sm"
+                                  material="clear"
+                                  pull={false}
+                                  aria-label={open ? 'Collapse group' : 'Expand group'}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
                                     toggleGroup(group.key)
-                                  }
-                                }}
-                                className={`flex w-full cursor-pointer flex-col gap-2 px-3 py-2.5 text-left transition-colors ${
-                                  isDark ? 'hover:bg-white/[0.04]' : 'hover:bg-white/60'
-                                }`}
-                              >
-                                <div className="flex w-full items-center justify-between gap-2">
-                                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                                    <GlassButton
-                                      key={`grp-btn-${group.key}-${theme}`}
-                                      size="sm"
-                                      material="clear"
-                                      pull={false}
-                                      aria-label={open ? 'Collapse group' : 'Expand group'}
-                                      onClick={(e) => {
-                                        e.stopPropagation()
-                                        toggleGroup(group.key)
-                                      }}
-                                      style={{ width: 26, height: 26, borderRadius: 9999, padding: 0 }}
-                                      className="flex shrink-0 items-center justify-center"
-                                    >
-                                      <ChevronDownIcon
-                                        className={`size-3.5 transition-transform duration-200 ${
-                                          open ? 'rotate-0' : '-rotate-90'
-                                        }`}
-                                      />
-                                    </GlassButton>
+                                  }}
+                                  style={{ width: 26, height: 26, borderRadius: 9999, padding: 0 }}
+                                  className="flex shrink-0 items-center justify-center"
+                                >
+                                  <ChevronDownIcon
+                                    className={`size-3.5 transition-transform duration-200 ${
+                                      open ? 'rotate-0' : '-rotate-90'
+                                    }`}
+                                  />
+                                </GlassButton>
 
-                                    <span className="truncate text-xs font-semibold">
-                                      {group.title}
-                                    </span>
+                                <span className="truncate text-xs font-semibold">
+                                  {group.title}
+                                </span>
 
-                                    {hasSelected && (
-                                      <span
-                                        className={`size-1.5 shrink-0 rounded-full ${
-                                          state.running
-                                            ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.85)]'
-                                            : 'bg-neutral-400'
-                                        }`}
-                                      />
-                                    )}
-                                  </div>
-
-                                  <div className="flex shrink-0 items-center gap-1.5">
-                                    {group.bestPing !== null && (
-                                      <span
-                                        className={`font-mono text-[11px] tabular-nums ${pingColorCls(group.bestPing)}`}
-                                      >
-                                        {group.bestPing} ms
-                                      </span>
-                                    )}
-                                    {exp && (
-                                      <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-500">
-                                        {exp}
-                                      </span>
-                                    )}
-                                    <span
-                                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
-                                        isDark
-                                          ? 'bg-white/[0.09] text-neutral-200'
-                                          : 'bg-black/[0.06] text-neutral-700'
-                                      }`}
-                                    >
-                                      {group.items.length}
-                                    </span>
-                                  </div>
-                                </div>
-
-                                {hasQuota && info && (
-                                  <div className="flex w-full items-center gap-2 pl-9">
-                                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-neutral-500/20">
-                                      <div
-                                        className={`h-full rounded-full ${
-                                          frac > 0.85
-                                            ? 'bg-rose-500'
-                                            : frac > 0.65
-                                              ? 'bg-amber-500'
-                                              : 'bg-emerald-400'
-                                        }`}
-                                        style={{ width: `${Math.max(3, frac * 100)}%` }}
-                                      />
-                                    </div>
-                                    <span
-                                      className={`shrink-0 font-mono text-[10px] tabular-nums ${mutedText}`}
-                                    >
-                                      {formatBytes(used)} / {formatBytes(info.total)}
-                                    </span>
-                                  </div>
+                                {hasSelected && (
+                                  <span
+                                    className={`size-1.5 shrink-0 rounded-full ${
+                                      state.running
+                                        ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.85)]'
+                                        : 'bg-neutral-400'
+                                    }`}
+                                  />
                                 )}
                               </div>
 
-                              {open && (
-                                <ul
-                                  className={`flex flex-col gap-0.5 border-t p-1.5 ${subtleBorder}`}
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                {group.bestPing !== null && (
+                                  <span
+                                    className={`font-mono text-[11px] tabular-nums ${pingColorCls(group.bestPing)}`}
+                                  >
+                                    {group.bestPing} ms
+                                  </span>
+                                )}
+                                {exp && (
+                                  <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-500">
+                                    {exp}
+                                  </span>
+                                )}
+                                <span
+                                  className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
+                                    isDark
+                                      ? 'bg-white/[0.09] text-neutral-200'
+                                      : 'bg-black/[0.06] text-neutral-700'
+                                  }`}
                                 >
-                                  {group.items.map(({ profile: p, index: idx }) => {
-                                    const isSel = state.config.selected_index === idx
-                                    return (
-                                      <li
-                                        key={`${p.uri}-${idx}`}
-                                        onClick={() => void handleSelectServer(idx)}
-                                        onDoubleClick={() => void handleDoubleClickServer(idx)}
-                                        className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 transition-colors ${
-                                          isSel
-                                            ? isDark
-                                              ? 'bg-white/[0.11] ring-1 ring-white/[0.16]'
-                                              : 'bg-black/[0.06] ring-1 ring-black/[0.1]'
-                                            : isDark
-                                              ? 'hover:bg-white/[0.05]'
-                                              : 'hover:bg-black/[0.03]'
-                                        }`}
-                                      >
-                                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                                          <FlagIcon code={p.country} className="size-6" />
-                                          <span className="truncate text-[13px] font-medium">
-                                            {cleanName(p.name)}
-                                          </span>
-                                        </div>
-
-                                        <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
-                                          {p.ping_ms !== null && (
-                                            <span
-                                              className={`font-mono text-xs tabular-nums ${pingColorCls(p.ping_ms)}`}
-                                            >
-                                              {p.ping_ms} ms
-                                            </span>
-                                          )}
-                                          <span
-                                            className={`hidden text-[11px] sm:inline ${mutedText}`}
-                                          >
-                                            {p.protocol}
-                                          </span>
-                                          <button
-                                            type="button"
-                                            aria-label="Remove server"
-                                            onClick={(e) => {
-                                              e.stopPropagation()
-                                              void handleDeleteServer(idx)
-                                            }}
-                                            className={`cursor-pointer rounded p-0.5 opacity-45 group-hover:opacity-85 hover:opacity-100 ${mutedText}`}
-                                          >
-                                            <CancelIcon className="size-3.5" />
-                                          </button>
-                                        </div>
-                                      </li>
-                                    )
-                                  })}
-                                </ul>
-                              )}
+                                  {group.items.length}
+                                </span>
+                              </div>
                             </div>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </section>
+
+                            {hasQuota && info && (
+                              <div className="flex w-full items-center gap-2 pl-9">
+                                <div className="h-1 flex-1 overflow-hidden rounded-full bg-neutral-500/20">
+                                  <div
+                                    className={`h-full rounded-full ${
+                                      frac > 0.85
+                                        ? 'bg-rose-500'
+                                        : frac > 0.65
+                                          ? 'bg-amber-500'
+                                          : 'bg-emerald-400'
+                                    }`}
+                                    style={{ width: `${Math.max(3, frac * 100)}%` }}
+                                  />
+                                </div>
+                                <span
+                                  className={`shrink-0 font-mono text-[10px] tabular-nums ${mutedText}`}
+                                >
+                                  {formatBytes(used)} / {formatBytes(info.total)}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+
+                          {open && (
+                            <div className={`border-t ${subtleBorder}`}>
+                              {group.infoNotices.length > 0 && (
+                                <div
+                                  className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5 text-[11px] ${subtleBorder} ${
+                                    isDark ? 'bg-white/[0.025]' : 'bg-black/[0.02]'
+                                  } ${mutedText}`}
+                                >
+                                  <InfoIcon className="size-3.5 shrink-0 text-emerald-500/80" />
+                                  {group.infoNotices.map((notice, ni) => (
+                                    <span key={ni} className="truncate font-medium">
+                                      {notice}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+
+                              <ul className="flex flex-col gap-0.5 p-1.5">
+                                {group.items.map(({ profile: p, index: idx }) => {
+                                  const isSel = state.config.selected_index === idx
+                                  return (
+                                    <li
+                                      key={`${p.uri}-${idx}`}
+                                      onClick={() => void handleSelectServer(idx)}
+                                      onDoubleClick={() => void handleDoubleClickServer(idx)}
+                                      className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 transition-colors ${
+                                        isSel
+                                          ? isDark
+                                            ? 'bg-white/[0.11] ring-1 ring-white/[0.16]'
+                                            : 'bg-black/[0.06] ring-1 ring-black/[0.1]'
+                                          : isDark
+                                            ? 'hover:bg-white/[0.05]'
+                                            : 'hover:bg-black/[0.03]'
+                                      }`}
+                                    >
+                                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                        <FlagIcon code={p.country} className="size-6" />
+                                        <span className="truncate text-[13px] font-medium">
+                                          {cleanName(p.name)}
+                                        </span>
+                                      </div>
+
+                                      <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+                                        {p.ping_ms !== null && (
+                                          <span
+                                            className={`font-mono text-xs tabular-nums ${pingColorCls(p.ping_ms)}`}
+                                          >
+                                            {p.ping_ms} ms
+                                          </span>
+                                        )}
+                                        <span
+                                          className={`hidden text-[11px] sm:inline ${mutedText}`}
+                                        >
+                                          {p.protocol}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          aria-label="Remove server"
+                                          onClick={(e) => {
+                                            e.stopPropagation()
+                                            void handleDeleteServer(idx)
+                                          }}
+                                          className={`cursor-pointer rounded p-0.5 opacity-0 transition-opacity group-hover:opacity-75 focus:opacity-100 hover:!opacity-100 ${mutedText}`}
+                                        >
+                                          <CancelIcon className="size-3.5" />
+                                        </button>
+                                      </div>
+                                    </li>
+                                  )
+                                })}
+                              </ul>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
 
                 <footer
-                  className={`flex shrink-0 items-center justify-between px-1 text-xs md:hidden ${mutedText}`}
+                  className={`flex shrink-0 items-center justify-between gap-2 px-1 text-xs md:hidden ${mutedText}`}
                 >
-                  <span className="truncate">{state.status}</span>
+                  <span className="min-w-0 truncate">{cleanName(state.status)}</span>
                   <span className="shrink-0 font-mono tabular-nums">
                     127.0.0.1:{state.config.local_port}
                   </span>
@@ -1563,7 +1833,7 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <div className="mx-auto grid w-full max-w-[640px] grid-cols-1 gap-3 pb-6 md:max-w-[980px] md:grid-cols-2 md:items-start md:gap-4">
+            <div className="mx-auto grid w-full max-w-[640px] grid-cols-1 gap-3 pb-6 md:max-w-[1040px] md:grid-cols-2 md:items-start md:gap-5">
               <div className="flex flex-col gap-3">
                 <section
                   className={`flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between ${panelCls}`}
@@ -1717,7 +1987,9 @@ export default function App() {
                         const used = info ? info.upload + info.download : 0
                         const frac = info && info.total > 0 ? Math.min(1, used / info.total) : 0
                         const exp = info ? formatExpire(info.expire) : null
-                        const count = state.config.profiles.filter((p) => p.sub_url === url).length
+                        const count = state.config.profiles.filter(
+                          (p) => p.sub_url === url && !isInfoProfile(p),
+                        ).length
 
                         return (
                           <div key={url} className={`rounded-xl border p-3 ${glassSummaryCardCls}`}>
