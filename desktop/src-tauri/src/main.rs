@@ -18,7 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use storage::{AppConfig, ProxyMode, ThemeMode};
 use sysinfo::Networks;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{MenuBuilder, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 
@@ -804,9 +804,16 @@ fn main() {
         .setup(move |app| {
             let open_i = MenuItem::with_id(app, "open", "Open Carbon", true, None::<&str>)?;
             let disc_i = MenuItem::with_id(app, "disconnect", "Disconnect", true, None::<&str>)?;
-            let sep_i = PredefinedMenuItem::separator(app)?;
             let quit_i = MenuItem::with_id(app, "quit", "Quit Carbon", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_i, &disc_i, &sep_i, &quit_i])?;
+            let menu = MenuBuilder::new(app)
+                .item(&open_i)
+                .item(&disc_i)
+                .separator()
+                .item(&quit_i)
+                .build()?;
+            let tray_icon = app.default_window_icon().map(|i| {
+                tauri::image::Image::new_owned(i.rgba().to_vec(), i.width(), i.height())
+            });
 
             let mut tray = TrayIconBuilder::with_id("carbon-tray")
                 .tooltip("Carbon")
@@ -844,7 +851,7 @@ fn main() {
                     }
                 });
 
-            if let Some(icon) = app.default_window_icon().cloned() {
+            if let Some(icon) = tray_icon {
                 tray = tray.icon(icon);
             }
             tray.build(app)?;
