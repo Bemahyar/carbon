@@ -156,6 +156,7 @@ function applyDomTheme(mode: ThemeMode) {
   root.style.colorScheme = isDark ? 'dark' : 'light'
   root.style.backgroundColor = bg
   body.style.backgroundColor = bg
+  try { localStorage.setItem('carbon_theme', mode) } catch {}
 }
 
 function formatUptime(secs: number): string {
@@ -201,8 +202,21 @@ function pingColorCls(ms: number | null): string {
       : 'text-rose-500 dark:text-rose-400'
 }
 
+function loadCachedState(): BackendState {
+  try {
+    const raw = localStorage.getItem('carbon_boot_cache')
+    if (raw) {
+      const cfg = JSON.parse(raw) as AppConfig
+      if (cfg && Array.isArray(cfg.profiles)) {
+        return { ...DEFAULT_STATE, config: { ...DEFAULT_STATE.config, ...cfg } }
+      }
+    }
+  } catch {}
+  return DEFAULT_STATE
+}
+
 export default function App() {
-  const [state, setState] = useState<BackendState>(DEFAULT_STATE)
+  const [state, setState] = useState<BackendState>(loadCachedState)
   const [view, setView] = useState<'home' | 'settings'>('home')
   const [importText, setImportText] = useState('')
   const [bypassInput, setBypassInput] = useState('')
@@ -222,6 +236,7 @@ export default function App() {
       const next = await invoke<BackendState>('get_state')
       applyDomTheme(next.config.theme)
       setState(next)
+      try { localStorage.setItem('carbon_boot_cache', JSON.stringify(next.config)) } catch {}
     } catch {
       // ignore boot errors
     }
@@ -788,7 +803,7 @@ export default function App() {
               }`}
             />
             <span className="truncate text-sm font-semibold tracking-tight">Carbon</span>
-            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.17</span>
+            <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.18</span>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">

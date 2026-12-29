@@ -6,14 +6,20 @@ mod parser;
 mod storage;
 mod sysproxy;
 
-use core::{explain_error, normalize_bypass_entry, test_proxy_connectivity, wait_for_local_port, CoreManager};
+use core::{
+    explain_error, normalize_bypass_entry, test_proxy_connectivity, wait_for_local_port,
+    CoreManager,
+};
 use serde::Serialize;
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use storage::{AppConfig, ProxyMode, ThemeMode};
-use tauri::{RunEvent, State};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 
 struct InnerState {
     config: AppConfig,
@@ -49,6 +55,27 @@ struct ImportResponse {
 struct UpdateResponse {
     state: BackendSnapshot,
     updated: usize,
+}
+
+fn open_or_focus_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
+
+    if let Ok(win) = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("Carbon")
+        .inner_size(520.0, 680.0)
+        .min_inner_size(360.0, 520.0)
+        .resizable(true)
+        .center()
+        .build()
+    {
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
 }
 
 fn snapshot(inner: &mut InnerState) -> BackendSnapshot {
@@ -284,11 +311,13 @@ async fn connect(index: usize, state: State<'_, SharedState>) -> Result<BackendS
         (port, profile.name)
     };
 
-    // Wait dynamically for local proxy port (up to 2.5s), then send a real HTTP/HTTPS probe
     let probe_res = tauri::async_runtime::spawn_blocking(move || {
         if !wait_for_local_port(local_port, 2500) {
             thread::sleep(Duration::from_millis(200));
-            return Err(format!("Local proxy port 127.0.0.1:{} did not open.", local_port));
+            return Err(format!(
+                "Local proxy port 127.0.0.1:{} did not open.",
+                local_port
+            ));
         }
         let res = test_proxy_connectivity(local_port);
         if res.is_err() {
@@ -543,8 +572,9 @@ fn clear_logs(state: State<'_, SharedState>) -> Result<BackendSnapshot, String> 
 fn main() {
     #[cfg(target_os = "windows")]
     {
+        // Keep disk cache enabled so reopening WebView2 from System Tray is instant
         if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGS").is_none() {
-            let args = "--js-flags=--max-old-space-size=64 --renderer-process-limit=1 --disable-background-networking --disable-sync --disable-extensions --disable-default-apps --disable-component-update --no-first-run --disk-cache-size=1 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints";
+            let args = "--js-flags=--max-old-space-size=64 --renderer-process-limit=1 --disable-background-networking --disable-sync --disable-extensions --disable-default-apps --disable-component-update --no-first-run --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints";
             std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGS", args);
         }
     }
@@ -564,10 +594,65 @@ fn main() {
         real_ping_ms: None,
     }));
 
+    let quitting = Arc::new(AtomicBool::new(false));
+    let shared_for_menu = Arc::clone(&shared);
+    let quitting_for_menu = Arc::clone(&quitting);
     let shared_for_exit = Arc::clone(&shared);
+    let quitting_for_run = Arc::clone(&quitting);
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            open_or_focus_main_window(app);
+        }))
         .manage(SharedState(shared))
+        .setup(move |app| {
+            let open_i = MenuItem::with_id(app, "open", "Open Carbon", true, None::<&str>)?;
+            let disc_i = MenuItem::with_id(app, "disconnect", "Disconnect", true, None::<&str>)?;
+            let sep_i = PredefinedMenuItem::separator(app)?;
+            let quit_i = MenuItem::with_id(app, "quit", "Quit Carbon", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open_i, &disc_i, &sep_i, &quit_i])?;
+
+            let mut tray = TrayIconBuilder::with_id("carbon-tray")
+                .tooltip("Carbon")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(move |app, event| match event.id().as_ref() {
+                    "open" => open_or_focus_main_window(app),
+                    "disconnect" => {
+                        if let Ok(mut inner) = shared_for_menu.lock() {
+                            inner.core.stop();
+                            inner.core.clear_last_error();
+                            inner.connected_at = None;
+                            inner.real_ping_ms = None;
+                            inner.status = "Disconnected".into();
+                        }
+                    }
+                    "quit" => {
+                        quitting_for_menu.store(true, Ordering::SeqCst);
+                        if let Ok(mut inner) = shared_for_menu.lock() {
+                            inner.core.stop();
+                        }
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        open_or_focus_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray = tray.icon(icon);
+            }
+            tray.build(app)?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_state,
             import_link,
@@ -591,11 +676,18 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
-    app.run(move |_app_handle, event| {
-        if matches!(event, RunEvent::Exit) {
+    app.run(move |_app_handle, event| match event {
+        RunEvent::ExitRequested { api, .. } => {
+            // Keep Carbon + sing-box alive in System Tray (~20MB RAM) after WebView2 is destroyed
+            if !quitting_for_run.load(Ordering::SeqCst) {
+                api.prevent_exit();
+            }
+        }
+        RunEvent::Exit => {
             if let Ok(mut inner) = shared_for_exit.lock() {
                 inner.core.stop();
             }
         }
+        _ => {}
     });
 }
