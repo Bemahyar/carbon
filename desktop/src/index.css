@@ -29,6 +29,29 @@ html.pitch-black #root {
   background-color: #070709;
 }
 
+/* Optical Squircle / Superellipse corners with equal corner-cut compensation */
+.squircle {
+  --r: 22px;
+  border-radius: var(--r);
+}
+
+@supports (corner-shape: squircle) {
+  .squircle {
+    --k: 2;
+    --n: pow(2, var(--k));
+    corner-shape: superellipse(var(--k));
+    border-radius: calc(
+      var(--r) * (1 - pow(0.5, 1 / 2)) / (1 - pow(0.5, 1 / var(--n)))
+    );
+  }
+}
+
+.squircle-modal { --r: 26px; }
+.squircle-card  { --r: 22px; }
+.squircle-inner { --r: 13px; }
+.squircle-row   { --r: 11px; }
+.squircle-sm    { --r: 7px; }
+
 @keyframes qr-scan-line {
   0%, 100% {
     transform: translateY(0%);

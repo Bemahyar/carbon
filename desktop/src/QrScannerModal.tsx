@@ -202,7 +202,7 @@ export function QrScannerModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative flex w-full max-w-[390px] flex-col gap-3.5 overflow-hidden rounded-3xl border p-4 backdrop-blur-2xl backdrop-saturate-150 ${modalBg}`}
+        className={`relative flex w-full max-w-[390px] flex-col gap-3.5 overflow-hidden squircle squircle-modal border p-4 backdrop-blur-2xl backdrop-saturate-150 ${modalBg}`}
       >
         <span
           aria-hidden
@@ -265,7 +265,7 @@ export function QrScannerModal({
               if (file) void handleImageBlob(file)
             }}
             onClick={() => fileInputRef.current?.click()}
-            className={`flex h-56 cursor-pointer flex-col items-center justify-center gap-2.5 rounded-2xl border border-dashed px-5 text-center transition-colors ${
+            className={`flex h-56 cursor-pointer flex-col items-center justify-center gap-2.5 squircle squircle-card border border-dashed px-5 text-center transition-colors ${
               dragging
                 ? 'border-emerald-400 bg-emerald-500/10'
                 : isDark
@@ -284,7 +284,7 @@ export function QrScannerModal({
                 e.target.value = ''
               }}
             />
-            <span className="flex size-12 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-500">
+            <span className="flex size-12 items-center justify-center squircle squircle-inner bg-emerald-500/15 text-emerald-500">
               <ImageIcon className="size-6" />
             </span>
             <div className="space-y-1">
@@ -296,7 +296,7 @@ export function QrScannerModal({
             </div>
           </div>
         ) : (
-          <div className="relative h-60 overflow-hidden rounded-2xl border border-white/[0.12] bg-black">
+          <div className="relative h-60 overflow-hidden squircle squircle-card border border-white/[0.12] bg-black">
             <video
               ref={videoRef}
               muted
@@ -305,7 +305,7 @@ export function QrScannerModal({
             />
             <canvas ref={canvasRef} className="hidden" />
             {cameraReady && (
-              <div className="pointer-events-none absolute inset-4 rounded-xl border border-emerald-400/55">
+              <div className="pointer-events-none absolute inset-4 squircle squircle-inner border border-emerald-400/55">
                 <div className="animate-qr-scan mx-2 h-0.5 rounded-full bg-gradient-to-r from-transparent via-emerald-400 to-transparent shadow-[0_0_12px_rgba(52,211,153,0.9)]" />
               </div>
             )}
@@ -318,7 +318,7 @@ export function QrScannerModal({
         )}
 
         {error && (
-          <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-center text-xs text-rose-400">
+          <p className="squircle squircle-inner border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-center text-xs text-rose-400">
             {error}
           </p>
         )}

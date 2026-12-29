@@ -295,10 +295,10 @@ function LiveTrafficCard({
     : 'bg-black/[0.025] border-black/[0.06]'
 
   return (
-    <section className={`flex flex-col gap-3 rounded-2xl border p-3.5 ${panelCls}`}>
+    <section className={`flex flex-col gap-3 squircle squircle-card border p-3.5 ${panelCls}`}>
       {/* Live Download / Upload Speed */}
       <div className="grid grid-cols-2 gap-2">
-        <div className={`flex flex-col gap-0.5 rounded-xl border px-3 py-2 ${statBoxCls}`}>
+        <div className={`flex flex-col gap-0.5 squircle squircle-inner border px-3 py-2 ${statBoxCls}`}>
           <span className={`flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider ${mutedText}`}>
             <ArrowDownIcon className="size-3 text-emerald-500" />
             Download
@@ -311,7 +311,7 @@ function LiveTrafficCard({
           </span>
         </div>
 
-        <div className={`flex flex-col gap-0.5 rounded-xl border px-3 py-2 ${statBoxCls}`}>
+        <div className={`flex flex-col gap-0.5 squircle squircle-inner border px-3 py-2 ${statBoxCls}`}>
           <span className={`flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider ${mutedText}`}>
             <ArrowUpIcon className="size-3 text-sky-500" />
             Upload
@@ -1010,7 +1010,7 @@ export default function App() {
                 }`}
               />
               <span className="truncate text-sm font-semibold tracking-tight">Carbon</span>
-              <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.19</span>
+              <span className={`hidden text-xs sm:inline ${mutedText}`}>0.9.20</span>
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
@@ -1049,7 +1049,7 @@ export default function App() {
                 {menuOpen && (
                   <div
                     role="menu"
-                    className={`absolute top-11 right-0 z-50 w-64 overflow-hidden rounded-3xl border p-2 backdrop-blur-2xl backdrop-saturate-150 ${popoverCls}`}
+                    className={`absolute top-11 right-0 z-50 w-64 overflow-hidden squircle squircle-modal border p-2 backdrop-blur-2xl backdrop-saturate-150 ${popoverCls}`}
                   >
                     <span
                       aria-hidden
@@ -1214,7 +1214,7 @@ export default function App() {
               }`}
             >
               <div
-                className={`flex items-center justify-between gap-2.5 rounded-2xl border px-3 py-2 backdrop-blur-2xl backdrop-saturate-150 ${popoverCls}`}
+                className={`flex items-center justify-between gap-2.5 squircle squircle-card border px-3 py-2 backdrop-blur-2xl backdrop-saturate-150 ${popoverCls}`}
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   {selected ? (
@@ -1284,7 +1284,7 @@ export default function App() {
               <div className="flex flex-col gap-3 overflow-x-hidden px-0.5 md:sticky md:top-0 md:max-h-[calc(100dvh-5.5rem)] md:overflow-y-auto">
                 {/* Circular Liquid Glass Connect Orb Card */}
                 <section
-                  className={`relative flex flex-col items-center gap-3.5 overflow-hidden rounded-2xl border px-4 py-5 ${panelCls}`}
+                  className={`relative flex flex-col items-center gap-3.5 overflow-hidden squircle squircle-card border px-4 py-5 ${panelCls}`}
                 >
                   <div
                     aria-hidden
@@ -1368,7 +1368,7 @@ export default function App() {
                   </div>
 
                   <div
-                    className={`relative flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 ${glassSummaryCardCls}`}
+                    className={`relative flex w-full items-center gap-2.5 squircle squircle-inner border px-3 py-2 ${glassSummaryCardCls}`}
                   >
                     {selected ? (
                       <>
@@ -1397,7 +1397,7 @@ export default function App() {
                 {state.last_error && (
                   <section
                     role="alert"
-                    className={`flex flex-col gap-2 rounded-2xl border border-rose-500/35 p-3.5 backdrop-blur-xl ${
+                    className={`flex flex-col gap-2 squircle squircle-card border border-rose-500/35 p-3.5 backdrop-blur-xl ${
                       isDark ? 'bg-rose-950/35' : 'bg-rose-50/90'
                     }`}
                   >
@@ -1428,7 +1428,7 @@ export default function App() {
                     )}
 
                     <div
-                      className={`max-h-24 overflow-y-auto rounded-lg border border-rose-500/20 px-2.5 py-2 font-mono text-[11px] whitespace-pre-wrap break-all select-text ${
+                      className={`max-h-24 overflow-y-auto squircle squircle-sm border border-rose-500/20 px-2.5 py-2 font-mono text-[11px] whitespace-pre-wrap break-all select-text ${
                         isDark ? 'bg-black/40 text-rose-300' : 'bg-white/90 text-rose-700'
                       }`}
                     >
@@ -1607,7 +1607,7 @@ export default function App() {
                 <div className="flex flex-col gap-3 pb-2 md:min-h-0 md:flex-1 md:overflow-y-auto md:pr-0.5">
                   {serverGroups.length === 0 ? (
                     <section
-                      className={`flex min-h-40 flex-col items-center justify-center gap-2 rounded-2xl border px-4 text-center text-xs ${panelCls} ${mutedText}`}
+                      className={`flex min-h-40 flex-col items-center justify-center gap-2 squircle squircle-card border px-4 text-center text-xs ${panelCls} ${mutedText}`}
                     >
                       {normalizedQuery ? (
                         <p>No servers matching &ldquo;{searchQuery}&rdquo;.</p>
@@ -1636,7 +1636,7 @@ export default function App() {
                       return (
                         <div
                           key={group.key}
-                          className={`relative overflow-hidden rounded-2xl border transition-all ${glassSummaryCardCls}`}
+                          className={`relative overflow-hidden squircle squircle-card border transition-all ${glassSummaryCardCls}`}
                         >
                           <span
                             aria-hidden
@@ -1768,7 +1768,7 @@ export default function App() {
                                       key={`${p.uri}-${idx}`}
                                       onClick={() => void handleSelectServer(idx)}
                                       onDoubleClick={() => void handleDoubleClickServer(idx)}
-                                      className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 transition-colors ${
+                                      className={`group flex cursor-pointer items-center justify-between gap-2 squircle squircle-row px-2.5 py-2 transition-colors ${
                                         isSel
                                           ? isDark
                                             ? 'bg-white/[0.11] ring-1 ring-white/[0.16]'
@@ -1836,7 +1836,7 @@ export default function App() {
             <div className="mx-auto grid w-full max-w-[640px] grid-cols-1 gap-3 pb-6 md:max-w-[1040px] md:grid-cols-2 md:items-start md:gap-5">
               <div className="flex flex-col gap-3">
                 <section
-                  className={`flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between ${panelCls}`}
+                  className={`flex flex-col gap-3 squircle squircle-card border p-4 sm:flex-row sm:items-center sm:justify-between ${panelCls}`}
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-medium">Theme</p>
@@ -1858,7 +1858,7 @@ export default function App() {
                   </div>
                 </section>
 
-                <section className={`flex flex-col gap-4 rounded-2xl border p-4 ${panelCls}`}>
+                <section className={`flex flex-col gap-4 squircle squircle-card border p-4 ${panelCls}`}>
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
                       <p className="text-sm font-medium">Routing Mode</p>
@@ -1936,7 +1936,7 @@ export default function App() {
                         {state.config.bypass_rules.map((rule) => (
                           <span
                             key={rule}
-                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs ${subtleBorder} ${
+                            className={`inline-flex items-center gap-1.5 squircle squircle-sm border px-2.5 py-1 font-mono text-xs ${subtleBorder} ${
                               isDark ? 'bg-white/[0.04]' : 'bg-black/[0.03]'
                             }`}
                           >
@@ -1958,7 +1958,7 @@ export default function App() {
               </div>
 
               <div className="flex flex-col gap-3">
-                <section className={`flex flex-col gap-3 rounded-2xl border p-4 ${panelCls}`}>
+                <section className={`flex flex-col gap-3 squircle squircle-card border p-4 ${panelCls}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-sm font-medium">
                       Subscriptions ({state.config.subscriptions.length})
@@ -1992,7 +1992,7 @@ export default function App() {
                         ).length
 
                         return (
-                          <div key={url} className={`rounded-xl border p-3 ${glassSummaryCardCls}`}>
+                          <div key={url} className={`squircle squircle-inner border p-3 ${glassSummaryCardCls}`}>
                             <div className="flex items-center justify-between gap-2">
                               <div className="min-w-0">
                                 <p className="truncate text-xs font-semibold">
@@ -2042,7 +2042,7 @@ export default function App() {
                   )}
                 </section>
 
-                <section className={`flex flex-col gap-2.5 rounded-2xl border p-4 ${panelCls}`}>
+                <section className={`flex flex-col gap-2.5 squircle squircle-card border p-4 ${panelCls}`}>
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-medium">Core Logs</p>
                     <GlassButtonGroup key={`log-act-${theme}`} aria-label="Log actions" size="sm">
@@ -2064,7 +2064,7 @@ export default function App() {
                   </div>
 
                   <div
-                    className={`max-h-56 overflow-y-auto rounded-xl border p-3 font-mono text-[11px] leading-relaxed select-text md:max-h-72 ${subtleBorder} ${
+                    className={`max-h-56 overflow-y-auto squircle squircle-inner border p-3 font-mono text-[11px] leading-relaxed select-text md:max-h-72 ${subtleBorder} ${
                       isDark ? 'bg-black/40' : 'bg-neutral-100'
                     }`}
                   >
