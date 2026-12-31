@@ -1,6 +1,6 @@
 [package]
 name = "rust-proxy"
-version = "0.9.21"
+version = "0.9.23"
 edition = "2021"
 
 [build-dependencies]

@@ -931,8 +931,9 @@ export default function App() {
                       : 'bg-neutral-400 dark:bg-neutral-600'
               }`}
             />
+            <img src="/logo.svg" alt="" className="size-5 shrink-0" draggable={false} />
             <span className="truncate text-sm font-semibold tracking-tight">Carbon</span>
-            <span className={`hidden font-mono text-[11px] sm:inline ${mutedText}`}>0.9.21</span>
+            <span className={`hidden font-mono text-[11px] sm:inline ${mutedText}`}>0.9.23</span>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
