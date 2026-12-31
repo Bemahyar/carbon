@@ -199,3 +199,19 @@ export function AlertIcon({ className }: IconProps) {
     </svg>
   )
 }
+
+export function MinusIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M5 12h14" />
+    </svg>
+  )
+}
+
+export function SquareIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className}>
+      <rect x="5" y="5" width="14" height="14" rx="2.5" />
+    </svg>
+  )
+}

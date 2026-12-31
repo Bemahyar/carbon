@@ -1,56 +1,65 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <!-- کانتور بسته دقیق حرف C کپسولی -->
+    <!-- کانتور دقیق و کاملاً پیوسته حرف C کپسولی -->
     <clipPath id="c-clip">
-      <path d="M 419.33 143.14 A 192 192 0 1 0 419.33 368.86 A 44 44 0 0 0 348.14 317.13 A 104 104 0 1 1 348.14 194.87 A 44 44 0 0 0 419.33 143.14 Z" />
+      <path d="M 413.30 137.79 A 192 192 0 1 0 413.30 374.21 A 46 46 0 0 0 340.80 317.57 A 100 100 0 1 1 340.80 194.43 A 46 46 0 0 0 413.30 137.79 Z" />
     </clipPath>
 
-    <!-- بدنه واقعاً شفاف شیشه‌ای (پس‌زمینه از پشتش دیده می‌شود) -->
-    <linearGradient id="crystal-fill" x1="80" y1="70" x2="430" y2="440" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#e8f5f0" stop-opacity="0.34" />
-      <stop offset="38%" stop-color="#a8cbc0" stop-opacity="0.16" />
-      <stop offset="72%" stop-color="#5d8579" stop-opacity="0.22" />
-      <stop offset="100%" stop-color="#c9e2da" stop-opacity="0.32" />
+    <!-- بدنه شیشه کریستالی دودی-زمردی (خوانا روی هر دو پس‌زمینه سفید و مشکی) -->
+    <linearGradient id="glass-body" x1="82" y1="68" x2="424" y2="444" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8ec4b5" stop-opacity="0.92" />
+      <stop offset="28%" stop-color="#3e7265" stop-opacity="0.88" />
+      <stop offset="68%" stop-color="#1b3a33" stop-opacity="0.92" />
+      <stop offset="100%" stop-color="#538a7c" stop-opacity="0.90" />
     </linearGradient>
 
-    <!-- لبه کریستالی دور شیشه (اثر شکست نور Fresnel) -->
-    <linearGradient id="rim-outer" x1="90" y1="75" x2="425" y2="435" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#7fa398" stop-opacity="0.95" />
-      <stop offset="30%" stop-color="#3c6157" stop-opacity="0.92" />
-      <stop offset="68%" stop-color="#223e36" stop-opacity="0.96" />
-      <stop offset="100%" stop-color="#6b9186" stop-opacity="0.94" />
+    <!-- هسته شکست نور داخلی -->
+    <linearGradient id="glass-core" x1="110" y1="100" x2="405" y2="415" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e7fff7" stop-opacity="0.58" />
+      <stop offset="45%" stop-color="#7eb8a8" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#102923" stop-opacity="0.45" />
     </linearGradient>
 
-    <linearGradient id="rim-depth" x1="100" y1="90" x2="420" y2="420" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#5e8478" stop-opacity="0.62" />
-      <stop offset="50%" stop-color="#234239" stop-opacity="0.58" />
-      <stop offset="100%" stop-color="#4e756a" stop-opacity="0.65" />
+    <!-- لبه بیرونی تیره (برای وضوح بالا روی تم Light و تسک‌بار روشن) -->
+    <linearGradient id="rim-dark" x1="85" y1="70" x2="420" y2="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#20453c" stop-opacity="0.9" />
+      <stop offset="50%" stop-color="#0d221d" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#1e443b" stop-opacity="0.9" />
     </linearGradient>
 
-    <!-- انعکاس سفید تیز قوس بیرونی بالا-چپ -->
-    <linearGradient id="glare-outer" x1="105" y1="95" x2="355" y2="275" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96" />
-      <stop offset="55%" stop-color="#f0fbf7" stop-opacity="0.55" />
+    <!-- لبه درخشان داخلی (برای وضوح بالا روی تم Dark / PitchBlack) -->
+    <linearGradient id="rim-light" x1="90" y1="75" x2="425" y2="435" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
+      <stop offset="38%" stop-color="#a7e6d4" stop-opacity="0.72" />
+      <stop offset="72%" stop-color="#69b8a2" stop-opacity="0.58" />
+      <stop offset="100%" stop-color="#ebfff9" stop-opacity="0.92" />
+    </linearGradient>
+
+    <!-- انعکاس براق شیشه روی قوس بالا-چپ -->
+    <linearGradient id="spec-top" x1="100" y1="95" x2="365" y2="275" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98" />
+      <stop offset="52%" stop-color="#dcfff4" stop-opacity="0.55" />
       <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
     </linearGradient>
 
     <!-- بازتاب دیواره داخلی -->
-    <linearGradient id="glare-inner" x1="215" y1="150" x2="215" y2="362" gradientUnits="userSpaceOnUse">
+    <linearGradient id="spec-inner" x1="210" y1="150" x2="210" y2="362" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#ffffff" stop-opacity="0" />
-      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.82" />
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.05" />
+      <stop offset="48%" stop-color="#ffffff" stop-opacity="0.88" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.06" />
     </linearGradient>
 
-    <!-- بازتاب پایین شیشه -->
-    <linearGradient id="glare-bottom" x1="180" y1="402" x2="380" y2="380" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#e5f7f1" stop-opacity="0" />
-      <stop offset="52%" stop-color="#ffffff" stop-opacity="0.78" />
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.08" />
+    <!-- بازتاب نور پایین شیشه -->
+    <linearGradient id="spec-bottom" x1="185" y1="408" x2="385" y2="382" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#b8f5e3" stop-opacity="0" />
+      <stop offset="52%" stop-color="#e8fff8" stop-opacity="0.82" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.1" />
     </linearGradient>
 
-    <radialGradient id="lobe-glint" cx="35%" cy="35%" r="65%">
+    <!-- درخشش سرهای کپسولی -->
+    <radialGradient id="cap-glint" cx="35%" cy="35%" r="65%">
       <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98" />
-      <stop offset="55%" stop-color="#e2f5ee" stop-opacity="0.4" />
+      <stop offset="55%" stop-color="#c9f7e9" stop-opacity="0.42" />
       <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
     </radialGradient>
 
@@ -62,87 +71,91 @@
     </filter>
   </defs>
 
-  <!-- لایه ۱: بدنه شفاف کریستالی -->
+  <!-- لایه ۱: بدنه اصلی شیشه دودی-زمردی -->
   <path
-    d="M 419.33 143.14 A 192 192 0 1 0 419.33 368.86 A 44 44 0 0 0 348.14 317.13 A 104 104 0 1 1 348.14 194.87 A 44 44 0 0 0 419.33 143.14 Z"
-    fill="url(#crystal-fill)"
+    d="M 413.30 137.79 A 192 192 0 1 0 413.30 374.21 A 46 46 0 0 0 340.80 317.57 A 100 100 0 1 1 340.80 194.43 A 46 46 0 0 0 413.30 137.79 Z"
+    fill="url(#glass-body)"
   />
 
-  <!-- لایه ۲: عمق شیشه و شکست نور داخلی (فقط داخل کانتور C) -->
+  <!-- لایه ۲: عمق شکست نور و بازتاب‌های کریستالی داخل کانتور -->
   <g clip-path="url(#c-clip)">
-    <!-- ضخامت شیشه در لبه‌ها (سایه Fresnel داخلی) -->
     <path
-      d="M 419.33 143.14 A 192 192 0 1 0 419.33 368.86 A 44 44 0 0 0 348.14 317.13 A 104 104 0 1 1 348.14 194.87 A 44 44 0 0 0 419.33 143.14 Z"
-      stroke="url(#rim-depth)"
-      stroke-width="30"
+      d="M 413.30 137.79 A 192 192 0 1 0 413.30 374.21 A 46 46 0 0 0 340.80 317.57 A 100 100 0 1 1 340.80 194.43 A 46 46 0 0 0 413.30 137.79 Z"
+      fill="url(#glass-core)"
+    />
+
+    <!-- سایه عمق Fresnel روی لبه‌های داخلی -->
+    <path
+      d="M 413.30 137.79 A 192 192 0 1 0 413.30 374.21 A 46 46 0 0 0 340.80 317.57 A 100 100 0 1 1 340.80 194.43 A 46 46 0 0 0 413.30 137.79 Z"
+      stroke="#0b1f1a"
+      stroke-opacity="0.58"
+      stroke-width="26"
       filter="url(#blur-md)"
     />
 
-    <!-- خط شکست دوگانه نزدیک لبه شیشه -->
+    <!-- هاله درخشش داخلی لبه شیشه -->
     <path
-      d="M 419.33 143.14 A 192 192 0 1 0 419.33 368.86 A 44 44 0 0 0 348.14 317.13 A 104 104 0 1 1 348.14 194.87 A 44 44 0 0 0 419.33 143.14 Z"
-      stroke="#ffffff"
-      stroke-opacity="0.52"
-      stroke-width="11"
+      d="M 413.30 137.79 A 192 192 0 1 0 413.30 374.21 A 46 46 0 0 0 340.80 317.57 A 100 100 0 1 1 340.80 194.43 A 46 46 0 0 0 413.30 137.79 Z"
+      stroke="url(#rim-light)"
+      stroke-width="10"
       filter="url(#blur-sm)"
     />
 
     <!-- انعکاس تیز نور روی قوس بالا-چپ -->
     <path
-      d="M 363.2 114.3 A 173 173 0 0 0 96.9 300.8"
-      stroke="url(#glare-outer)"
-      stroke-width="14"
+      d="M 358 110 A 173 173 0 0 0 98 298"
+      stroke="url(#spec-top)"
+      stroke-width="16"
       stroke-linecap="round"
       filter="url(#blur-sm)"
     />
     <path
-      d="M 346 105 A 179 179 0 0 0 99 278"
+      d="M 342 101 A 179 179 0 0 0 100 274"
       stroke="#ffffff"
-      stroke-opacity="0.88"
-      stroke-width="4.5"
+      stroke-opacity="0.92"
+      stroke-width="5.5"
       stroke-linecap="round"
     />
 
-    <!-- بازتاب باریک و شفاف روی دیواره داخلی -->
+    <!-- بازتاب شفاف دیواره داخلی -->
     <path
-      d="M 214.6 150.0 A 117 117 0 0 0 214.6 362.0"
-      stroke="url(#glare-inner)"
-      stroke-width="6"
+      d="M 218 150 A 114 114 0 0 0 218 362"
+      stroke="url(#spec-inner)"
+      stroke-width="7"
       stroke-linecap="round"
       filter="url(#blur-sm)"
     />
     <path
-      d="M 209 162 A 112 112 0 0 0 209 350"
+      d="M 213 162 A 109 109 0 0 0 213 350"
       stroke="#ffffff"
-      stroke-opacity="0.72"
-      stroke-width="2.5"
+      stroke-opacity="0.78"
+      stroke-width="2.8"
       stroke-linecap="round"
     />
 
-    <!-- درخشش شکست نور در قوس پایینی -->
+    <!-- بازتاب شکست نور در قوس پایین -->
     <path
-      d="M 180 401.5 A 168 168 0 0 0 376.4 380.8"
-      stroke="url(#glare-bottom)"
-      stroke-width="11"
+      d="M 185 404 A 168 168 0 0 0 378 380"
+      stroke="url(#spec-bottom)"
+      stroke-width="12"
       stroke-linecap="round"
       filter="url(#blur-sm)"
     />
 
-    <!-- درخشش نقطه‌ای دو سر کپسولی -->
-    <ellipse cx="388" cy="147" rx="22" ry="9" transform="rotate(26 388 147)" fill="url(#lobe-glint)" />
-    <ellipse cx="385" cy="316" rx="24" ry="10" transform="rotate(-14 385 316)" fill="url(#lobe-glint)" />
+    <!-- درخشش نقطه‌ای روی دو سر کپسولی -->
+    <ellipse cx="384" cy="144" rx="23" ry="10" transform="rotate(26 384 144)" fill="url(#cap-glint)" />
+    <ellipse cx="381" cy="318" rx="24" ry="10" transform="rotate(-15 381 318)" fill="url(#cap-glint)" />
   </g>
 
-  <!-- لایه ۳: لبه بیرونی تیز و شیشه‌ای (خوانا در سایز ۱۶ پیکسل کنار ساعت) -->
+  <!-- لایه ۳: کنتراست دوگانه (کانتور تیره بیرون + ریم روشن داخل) برای وضوح روی Light و Dark -->
   <path
-    d="M 419.33 143.14 A 192 192 0 1 0 419.33 368.86 A 44 44 0 0 0 348.14 317.13 A 104 104 0 1 1 348.14 194.87 A 44 44 0 0 0 419.33 143.14 Z"
-    stroke="url(#rim-outer)"
-    stroke-width="4.5"
+    d="M 413.30 137.79 A 192 192 0 1 0 413.30 374.21 A 46 46 0 0 0 340.80 317.57 A 100 100 0 1 1 340.80 194.43 A 46 46 0 0 0 413.30 137.79 Z"
+    stroke="url(#rim-dark)"
+    stroke-width="5.5"
   />
   <path
-    d="M 419.33 143.14 A 192 192 0 1 0 419.33 368.86 A 44 44 0 0 0 348.14 317.13 A 104 104 0 1 1 348.14 194.87 A 44 44 0 0 0 419.33 143.14 Z"
-    stroke="#e6f7f1"
-    stroke-opacity="0.48"
-    stroke-width="1.6"
+    d="M 413.30 137.79 A 192 192 0 1 0 413.30 374.21 A 46 46 0 0 0 340.80 317.57 A 100 100 0 1 1 340.80 194.43 A 46 46 0 0 0 413.30 137.79 Z"
+    stroke="url(#rim-light)"
+    stroke-width="2.4"
   />
 </svg>
