@@ -1,7 +1,7 @@
 import jsQR from 'jsqr'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { GlassButton, GlassTabs } from '@/components/liquid-glass'
+import { GlassButton, GlassTabs } from '@/ui'
 import { CameraIcon, CancelIcon, ImageIcon, QrCodeIcon } from '@/Icons'
 
 export async function decodeQrFromBlob(blob: Blob): Promise<string | null> {
@@ -198,11 +198,11 @@ export function QrScannerModal({
       aria-modal="true"
       aria-label="Scan QR Code"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 "
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative flex w-full max-w-[390px] flex-col gap-3.5 overflow-hidden squircle squircle-modal border p-4 backdrop-blur-2xl backdrop-saturate-150 ${modalBg}`}
+        className={`relative flex w-full max-w-[390px] flex-col gap-3.5 overflow-hidden squircle squircle-modal border p-4   ${modalBg}`}
       >
         <span
           aria-hidden

@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@source "./components/liquid-glass";
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
@@ -12,45 +11,22 @@ html, body, #root {
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background-color: #f4f5f7;
+  background-color: #f6f6f7;
 }
 
 html.dark,
 html.dark body,
 html.dark #root {
   color-scheme: dark;
-  background-color: #16171b;
+  background-color: #141416;
 }
 
 html.pitch-black,
 html.pitch-black body,
 html.pitch-black #root {
   color-scheme: dark;
-  background-color: #070709;
+  background-color: #09090b;
 }
-
-/* Optical Squircle / Superellipse corners with equal corner-cut compensation */
-.squircle {
-  --r: 22px;
-  border-radius: var(--r);
-}
-
-@supports (corner-shape: squircle) {
-  .squircle {
-    --k: 2;
-    --n: pow(2, var(--k));
-    corner-shape: superellipse(var(--k));
-    border-radius: calc(
-      var(--r) * (1 - pow(0.5, 1 / 2)) / (1 - pow(0.5, 1 / var(--n)))
-    );
-  }
-}
-
-.squircle-modal { --r: 26px; }
-.squircle-card  { --r: 22px; }
-.squircle-inner { --r: 13px; }
-.squircle-row   { --r: 11px; }
-.squircle-sm    { --r: 7px; }
 
 @keyframes qr-scan-line {
   0%, 100% {
@@ -75,9 +51,9 @@ html.pitch-black #root {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(128, 128, 140, 0.28);
+  background: rgba(128, 128, 136, 0.25);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 128, 140, 0.45);
+  background: rgba(128, 128, 136, 0.45);
 }
