@@ -933,7 +933,7 @@ export default function App() {
             />
             <img src="/logo.svg" alt="" className="size-5 shrink-0" draggable={false} />
             <span className="truncate text-sm font-semibold tracking-tight">Carbon</span>
-            <span className={`hidden font-mono text-[11px] sm:inline ${mutedText}`}>0.9.23</span>
+            <span className={`hidden font-mono text-[11px] sm:inline ${mutedText}`}>0.9.24</span>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
