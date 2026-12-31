@@ -398,7 +398,7 @@ async fn update_subs(state: State<'_, SharedState>) -> Result<UpdateResponse, St
 #[tauri::command]
 async fn ping_all(state: State<'_, SharedState>) -> Result<BackendSnapshot, String> {
     let (is_tun_running, local_port, sel_idx, targets) = {
-        let inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
+        let mut inner = state.0.lock().map_err(|_| "Lock error".to_string())?;
         let is_tun_running =
             inner.core.is_running() && inner.config.proxy_mode == ProxyMode::Tun;
         let targets: Vec<(usize, String, u16)> = inner
